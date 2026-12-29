@@ -28,6 +28,7 @@ import { createSoftwareUpdatesHandler, ADMIN_SERVER_VERSION, BUNDLED_CLIENT_VERS
 import { createScreenMonitoringHandler } from './screenMonitoringRoutes.mjs';
 import { createSoftwareDeploymentHandler } from './deploymentRoutes.mjs';
 import { createClassroomControlHandler } from './classroomControlRoutes.mjs';
+import { createFileShareHandler } from './fileShareRoutes.mjs';
 
 function isValidIpv4(ip) {
   return net.isIPv4(String(ip ?? '').trim());
@@ -373,6 +374,16 @@ export function createEnrollmentServer(overrides = {}) {
     getBearerToken,
   });
 
+  const fileShare = createFileShareHandler({
+    store,
+    config,
+    readJsonBody,
+    sendJson,
+    requirePermission,
+    requireAnyPermission,
+    getBearerToken,
+  });
+
   const screenMonitoring = createScreenMonitoringHandler({
     store,
     readJsonBody,
@@ -520,7 +531,7 @@ export function createEnrollmentServer(overrides = {}) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token, X-File-Name, X-Title, X-Notes, X-Extract-Zip, X-Auto-Open, X-Target-Folder, X-Computer-Ids');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -662,6 +673,9 @@ export function createEnrollmentServer(overrides = {}) {
 
       const handledByClassroom = await classroomControls.handle(req, res, pathname, method, remoteIp);
       if (handledByClassroom !== false) return;
+
+      const handledByFiles = await fileShare.handle(req, res, pathname, method, remoteIp);
+      if (handledByFiles !== false) return;
 
       const handledByBulk = await bulkEnrollment.handle(req, res, pathname, method, remoteIp);
       if (handledByBulk !== false) return;

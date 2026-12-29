@@ -20,13 +20,15 @@ $CertDir = Join-Path $DataRoot "certs"
 $BackupDir = Join-Path $DataRoot "backups"
 $UpdatesDir = Join-Path $DataRoot "updates"
 $SoftwareRepoDir = Join-Path $DataRoot "software-repo"
+$SharedFilesDir = Join-Path $DataRoot "shared-files"
+$CollectedWorkDir = Join-Path $DataRoot "collected-work"
 $LogDir = Join-Path $DataRoot "logs"
 $ConfigPath = Join-Path $ConfigDir "service-config.json"
 
 $ServiceAccount = "NT SERVICE\$ServiceName"
 $SetupLog = Join-Path $LogDir "setup-service.log"
 
-New-Item -ItemType Directory -Force -Path $ConfigDir, $DataDir, $CertDir, $BackupDir, $UpdatesDir, $SoftwareRepoDir, $LogDir | Out-Null
+New-Item -ItemType Directory -Force -Path $ConfigDir, $DataDir, $CertDir, $BackupDir, $UpdatesDir, $SoftwareRepoDir, $SharedFilesDir, $CollectedWorkDir, $LogDir | Out-Null
 try { Start-Transcript -Path $SetupLog -Append -Force | Out-Null } catch {}
 
 # Clean any accidental trailing quote or whitespace from MigrateFromDir
@@ -103,6 +105,8 @@ $cfgObj = [ordered]@{
     backupDir         = $BackupDir
     updatesDir        = $UpdatesDir
     softwareRepoDir   = $SoftwareRepoDir
+    sharedFilesDir    = $SharedFilesDir
+    collectedWorkDir  = $CollectedWorkDir
     staticDistDir     = Join-Path $InstallDir "app\admin-dashboard\dist"
     clientExePath     = Join-Path $InstallDir "app\client-installers\SMBM-Lab-Client.exe"
     logDir            = $LogDir
@@ -137,7 +141,7 @@ if (-not $existingSvc) {
 try {
     & icacls $DataRoot /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "${ServiceAccount}:(RX)" | Out-Null
     & icacls $ConfigDir /grant:r "${ServiceAccount}:(OI)(CI)RX" | Out-Null
-    foreach ($rwDir in @($DataDir, $CertDir, $BackupDir, $UpdatesDir, $SoftwareRepoDir, $LogDir)) {
+    foreach ($rwDir in @($DataDir, $CertDir, $BackupDir, $UpdatesDir, $SoftwareRepoDir, $SharedFilesDir, $CollectedWorkDir, $LogDir)) {
         & icacls $rwDir /grant:r "${ServiceAccount}:(OI)(CI)M" | Out-Null
     }
     & icacls $InstallDir /grant "${ServiceAccount}:(OI)(CI)RX" | Out-Null

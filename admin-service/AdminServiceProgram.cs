@@ -11,9 +11,9 @@ using System.Threading;
 [assembly: AssemblyTitle("SMBM Lab Manager Admin Server Service")]
 [assembly: AssemblyProduct("SMBM Lab Manager Admin Server")]
 [assembly: AssemblyCompany("DNU SMBM National Public School")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyInformationalVersion("1.4.0")]
 
 namespace SmbmLabAdminService
 {
@@ -31,6 +31,8 @@ namespace SmbmLabAdminService
         public string BackupDir;
         public string UpdatesDir;
         public string SoftwareRepoDir;
+        public string SharedFilesDir;
+        public string CollectedWorkDir;
         public string StaticDistDir;
         public string ClientExePath;
         public string LogDir;
@@ -55,6 +57,8 @@ namespace SmbmLabAdminService
             BackupDir = Path.Combine(dataRoot, "backups");
             UpdatesDir = Path.Combine(dataRoot, "updates");
             SoftwareRepoDir = Path.Combine(dataRoot, "software-repo");
+            SharedFilesDir = Path.Combine(dataRoot, "shared-files");
+            CollectedWorkDir = Path.Combine(dataRoot, "collected-work");
             StaticDistDir = Path.Combine(appDir, "app", "admin-dashboard", "dist");
             ClientExePath = Path.Combine(appDir, "app", "client-installers", "SMBM-Lab-Client.exe");
             LogDir = Path.Combine(dataRoot, "logs");
@@ -115,6 +119,8 @@ namespace SmbmLabAdminService
                 s = ExtractJsonString(json, "backupDir"); if (!string.IsNullOrEmpty(s)) cfg.BackupDir = s;
                 string cfgUpdates = ExtractJsonString(json, "updatesDir");
                 string cfgRepo = ExtractJsonString(json, "softwareRepoDir");
+                string cfgShared = ExtractJsonString(json, "sharedFilesDir");
+                string cfgCollected = ExtractJsonString(json, "collectedWorkDir");
                 string derivedRoot = !string.IsNullOrEmpty(cfg.BackupDir)
                     ? Path.GetDirectoryName(cfg.BackupDir.TrimEnd('\\'))
                     : null;
@@ -122,6 +128,10 @@ namespace SmbmLabAdminService
                 else if (!string.IsNullOrEmpty(derivedRoot)) cfg.UpdatesDir = Path.Combine(derivedRoot, "updates");
                 if (!string.IsNullOrEmpty(cfgRepo)) cfg.SoftwareRepoDir = cfgRepo;
                 else if (!string.IsNullOrEmpty(derivedRoot)) cfg.SoftwareRepoDir = Path.Combine(derivedRoot, "software-repo");
+                if (!string.IsNullOrEmpty(cfgShared)) cfg.SharedFilesDir = cfgShared;
+                else if (!string.IsNullOrEmpty(derivedRoot)) cfg.SharedFilesDir = Path.Combine(derivedRoot, "shared-files");
+                if (!string.IsNullOrEmpty(cfgCollected)) cfg.CollectedWorkDir = cfgCollected;
+                else if (!string.IsNullOrEmpty(derivedRoot)) cfg.CollectedWorkDir = Path.Combine(derivedRoot, "collected-work");
                 s = ExtractJsonString(json, "staticDistDir"); if (!string.IsNullOrEmpty(s)) cfg.StaticDistDir = s;
                 s = ExtractJsonString(json, "clientExePath"); if (!string.IsNullOrEmpty(s)) cfg.ClientExePath = s;
                 s = ExtractJsonString(json, "logDir"); if (!string.IsNullOrEmpty(s)) cfg.LogDir = s;
@@ -260,6 +270,8 @@ namespace SmbmLabAdminService
                 if (!string.IsNullOrEmpty(_cfg.BackupDir)) Directory.CreateDirectory(_cfg.BackupDir);
                 if (!string.IsNullOrEmpty(_cfg.UpdatesDir)) Directory.CreateDirectory(_cfg.UpdatesDir);
                 if (!string.IsNullOrEmpty(_cfg.SoftwareRepoDir)) Directory.CreateDirectory(_cfg.SoftwareRepoDir);
+                if (!string.IsNullOrEmpty(_cfg.SharedFilesDir)) Directory.CreateDirectory(_cfg.SharedFilesDir);
+                if (!string.IsNullOrEmpty(_cfg.CollectedWorkDir)) Directory.CreateDirectory(_cfg.CollectedWorkDir);
                 if (!string.IsNullOrEmpty(_cfg.LogDir)) Directory.CreateDirectory(_cfg.LogDir);
             }
             catch (Exception ex)
@@ -311,6 +323,8 @@ namespace SmbmLabAdminService
                     psi.EnvironmentVariables["BACKUP_DIR"] = _cfg.BackupDir;
                     psi.EnvironmentVariables["UPDATES_DIR"] = _cfg.UpdatesDir;
                     psi.EnvironmentVariables["SOFTWARE_REPO_DIR"] = _cfg.SoftwareRepoDir;
+                    psi.EnvironmentVariables["SHARED_FILES_DIR"] = _cfg.SharedFilesDir;
+                    psi.EnvironmentVariables["COLLECTED_WORK_DIR"] = _cfg.CollectedWorkDir;
                     psi.EnvironmentVariables["STATIC_DIST_DIR"] = _cfg.StaticDistDir;
                     psi.EnvironmentVariables["CLIENT_EXE_PATH"] = _cfg.ClientExePath;
                     psi.EnvironmentVariables["SMBM_ADMIN_SERVICE_MODE"] = "1";

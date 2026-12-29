@@ -82,6 +82,16 @@ export function loadConfig() {
       (process.env.BACKUP_DIR
         ? path.join(path.dirname(process.env.BACKUP_DIR), 'software-repo')
         : path.join(PROJECT_ROOT, 'software-repo')),
+    sharedFilesDir:
+      process.env.SHARED_FILES_DIR ||
+      (process.env.BACKUP_DIR
+        ? path.join(path.dirname(process.env.BACKUP_DIR), 'shared-files')
+        : path.join(PROJECT_ROOT, 'shared-files')),
+    collectedWorkDir:
+      process.env.COLLECTED_WORK_DIR ||
+      (process.env.BACKUP_DIR
+        ? path.join(path.dirname(process.env.BACKUP_DIR), 'collected-work')
+        : path.join(PROJECT_ROOT, 'collected-work')),
     staticDistDir: process.env.STATIC_DIST_DIR || path.join(PROJECT_ROOT, 'admin-dashboard', 'dist'),
     clientExePath:
       process.env.CLIENT_EXE_PATH || path.join(PROJECT_ROOT, 'installers', 'output', 'SMBM-Lab-Client.exe'),

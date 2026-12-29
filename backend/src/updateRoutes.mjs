@@ -4,8 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { sha256Hex } from './security.mjs';
 
-export const ADMIN_SERVER_VERSION = '1.3.0';
-export const BUNDLED_CLIENT_VERSION = '1.3.0';
+export const ADMIN_SERVER_VERSION = '1.4.0';
+export const BUNDLED_CLIENT_VERSION = '1.4.0';
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const ALLOWED_COMPONENTS = new Set(['admin_server', 'student_client']);

@@ -21,6 +21,7 @@ namespace SMBM.LabClient
     {
         public const string PipeName = "SMBMLabClientPipe";
         public const string ScreenPipeName = "SMBMLabScreenPipe";
+        public const string SubmitPipeName = "SMBMLabSubmitPipe";
 
         private readonly string configPath;
         private readonly DataProtectionScope dpapiScope;
@@ -33,6 +34,8 @@ namespace SMBM.LabClient
         private Thread ipcThread;
         private Thread screenPipeThread;
         private Thread classroomThread;
+        private Thread fileShareThread;
+        private Thread submitPipeThread;
 
         private string stateLabel = "Starting";
         private string statusDetail = "Initializing service...";
@@ -86,6 +89,16 @@ namespace SMBM.LabClient
             classroomThread.IsBackground = true;
             classroomThread.Name = "SMBM-ClassroomPolicy";
             classroomThread.Start();
+
+            fileShareThread = new Thread(RunFileShareLoop);
+            fileShareThread.IsBackground = true;
+            fileShareThread.Name = "SMBM-FileShare";
+            fileShareThread.Start();
+
+            submitPipeThread = new Thread(RunSubmitPipeServer);
+            submitPipeThread.IsBackground = true;
+            submitPipeThread.Name = "SMBM-SubmitPipe";
+            submitPipeThread.Start();
         }
 
         public void Stop()
@@ -450,6 +463,236 @@ namespace SMBM.LabClient
                     Interlocked.Exchange(ref deployRunning, 0);
                 }
             });
+        }
+
+        private static void SafeExtractZip(string zipPath, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+            string fullDestRoot = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(zipPath))
+            {
+                for (int i = 0; i < archive.Entries.Count; i++)
+                {
+                    System.IO.Compression.ZipArchiveEntry entry = archive.Entries[i];
+                    if (string.IsNullOrEmpty(entry.FullName)) continue;
+                    string candidate = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+                    // Zip-Slip path traversal protection
+                    if (!candidate.StartsWith(fullDestRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+                    {
+                        Directory.CreateDirectory(candidate);
+                    }
+                    else
+                    {
+                        string parent = Path.GetDirectoryName(candidate);
+                        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                        using (Stream src = entry.Open())
+                        using (FileStream dst = File.Create(candidate))
+                        {
+                            byte[] buf = new byte[65536];
+                            int r;
+                            while ((r = src.Read(buf, 0, buf.Length)) > 0) dst.Write(buf, 0, r);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void WriteNoticeJsonNoBom(string fileName, string json)
+        {
+            string dataRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "SMBM Lab Manager");
+            Directory.CreateDirectory(dataRoot);
+            File.WriteAllText(Path.Combine(dataRoot, fileName), json, new UTF8Encoding(false));
+        }
+
+        private void RunFileShareLoop()
+        {
+            while (!stopping)
+            {
+                try
+                {
+                    ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                    {
+                        ApiResponse next = ApiClient.GetNextSharedFile(cfg);
+                        if (next.Ok && next.Data != null)
+                        {
+                            // 1. Check teacher "Submit Work" prompt request
+                            string hasCollect;
+                            if (next.Data.TryGetValue("hasCollectRequest", out hasCollect) && string.Equals(hasCollect, "true", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string colId = next.Data.ContainsKey("collectRequestId") ? next.Data["collectRequestId"] : "";
+                                string colClass = next.Data.ContainsKey("collectClassSection") ? next.Data["collectClassSection"] : "";
+                                string colPeriod = next.Data.ContainsKey("collectPeriodLabel") ? next.Data["collectPeriodLabel"] : "";
+                                string colInst = next.Data.ContainsKey("collectInstructions") ? next.Data["collectInstructions"] : "";
+                                WriteNoticeJsonNoBom("pending-collect-prompt.json", JsonUtil.BuildObject(
+                                    "id", colId,
+                                    "classSection", colClass,
+                                    "periodLabel", colPeriod,
+                                    "instructions", colInst));
+                                Log("Received teacher Submit Work request for Class " + colClass + ".");
+                            }
+
+                            // 2. Check pending teacher -> student shared file/folder
+                            string hasFile;
+                            if (next.Data.TryGetValue("hasFile", out hasFile) && string.Equals(hasFile, "true", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string pkgId = next.Data.ContainsKey("packageId") ? next.Data["packageId"] : "";
+                                string fileName = next.Data.ContainsKey("fileName") ? Path.GetFileName(next.Data["fileName"]) : "shared-file";
+                                string expectedSha = next.Data.ContainsKey("sha256") ? next.Data["sha256"].Trim().ToUpperInvariant() : "";
+                                string dlPath = next.Data.ContainsKey("downloadPath") ? next.Data["downloadPath"] : "";
+                                bool extractZip = next.Data.ContainsKey("extractZip") && string.Equals(next.Data["extractZip"], "true", StringComparison.OrdinalIgnoreCase);
+                                bool autoOpen = next.Data.ContainsKey("autoOpen") && string.Equals(next.Data["autoOpen"], "true", StringComparison.OrdinalIgnoreCase);
+                                string targetKind = next.Data.ContainsKey("targetFolder") ? next.Data["targetFolder"] : "desktop";
+
+                                if (!string.IsNullOrEmpty(pkgId) && !string.IsNullOrEmpty(dlPath) && !string.IsNullOrEmpty(expectedSha))
+                                {
+                                    string cacheDir = Path.Combine(
+                                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                                        "SMBM Lab Manager", "file-cache");
+                                    Directory.CreateDirectory(cacheDir);
+                                    string tempPath = Path.Combine(cacheDir, pkgId + "-" + fileName);
+
+                                    ApiClient.ReportSharedFile(cfg, pkgId, "downloading", "Downloading " + fileName + "...");
+                                    string dlErr;
+                                    if (!ApiClient.DownloadPinnedFile(cfg, dlPath, tempPath, out dlErr))
+                                    {
+                                        ApiClient.ReportSharedFile(cfg, pkgId, "failed", "Download failed: " + (dlErr ?? "error"));
+                                    }
+                                    else
+                                    {
+                                        string actualSha = ComputeFileSha256(tempPath);
+                                        if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            try { File.Delete(tempPath); } catch { }
+                                            ApiClient.ReportSharedFile(cfg, pkgId, "failed", "SHA-256 verification failed.");
+                                        }
+                                        else
+                                        {
+                                            string pubRoot = targetKind == "documents"
+                                                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), "Lab Files")
+                                                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Lab Files");
+                                            Directory.CreateDirectory(pubRoot);
+
+                                            string openTarget = Path.Combine(pubRoot, fileName);
+                                            if (extractZip && fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                string folderName = Path.GetFileNameWithoutExtension(fileName);
+                                                string extractDir = Path.Combine(pubRoot, folderName);
+                                                SafeExtractZip(tempPath, extractDir);
+                                                openTarget = extractDir;
+                                                ApiClient.ReportSharedFile(cfg, pkgId, "delivered", "Extracted folder to " + extractDir);
+                                            }
+                                            else
+                                            {
+                                                File.Copy(tempPath, openTarget, true);
+                                                ApiClient.ReportSharedFile(cfg, pkgId, "delivered", "Saved to " + openTarget);
+                                            }
+                                            try { File.Delete(tempPath); } catch { }
+
+                                            if (autoOpen)
+                                            {
+                                                WriteNoticeJsonNoBom("pending-file-open.json", JsonUtil.BuildObject(
+                                                    "id", pkgId,
+                                                    "path", openTarget,
+                                                    "title", fileName));
+                                            }
+                                            Log("Delivered shared file " + fileName + " -> " + openTarget);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("File share loop warning: " + ex.Message);
+                }
+                SleepInterruptible(15);
+            }
+        }
+
+        private void RunSubmitPipeServer()
+        {
+            while (!stopping)
+            {
+                NamedPipeServerStream pipe = null;
+                try
+                {
+                    PipeSecurity pipeSec = new PipeSecurity();
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+
+                    pipe = new NamedPipeServerStream(
+                        SubmitPipeName,
+                        PipeDirection.InOut,
+                        2,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.None,
+                        8192,
+                        4096,
+                        pipeSec);
+                    pipe.WaitForConnection();
+
+                    using (StreamReader reader = new StreamReader(pipe, Encoding.UTF8, false, 8192, true))
+                    {
+                        string line = reader.ReadLine();
+                        string reply = "{\"ok\":\"false\",\"message\":\"Invalid submission payload.\"}";
+                        if (!string.IsNullOrEmpty(line))
+                        {
+                            Dictionary<string, string> m = JsonUtil.ParseFlatObject(line);
+                            string sName = m.ContainsKey("studentName") ? m["studentName"] : "";
+                            string sClass = m.ContainsKey("classSection") ? m["classSection"] : "";
+                            string sPeriod = m.ContainsKey("periodLabel") ? m["periodLabel"] : "";
+                            string fPath = m.ContainsKey("filePath") ? m["filePath"] : "";
+                            string cId = m.ContainsKey("collectRequestId") ? m["collectRequestId"] : "";
+
+                            ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                            if (cfg == null || string.IsNullOrEmpty(cfg.DeviceToken) || revoked || cfg.Status != "approved")
+                            {
+                                reply = "{\"ok\":\"false\",\"message\":\"This computer is not connected to the school server.\"}";
+                            }
+                            else
+                            {
+                                ApiResponse up = ApiClient.UploadStudentWork(cfg, fPath, sName, sClass, sPeriod, cId);
+                                if (up.Ok)
+                                {
+                                    reply = "{\"ok\":\"true\",\"message\":\"Work submitted successfully!\"}";
+                                    Log("Student work submitted by " + sName + " (" + sClass + "): " + Path.GetFileName(fPath));
+                                }
+                                else
+                                {
+                                    reply = "{\"ok\":\"false\",\"message\":" + JsonUtil.Escape(up.Error ?? "Upload failed.") + "}";
+                                }
+                            }
+                        }
+                        byte[] outBytes = Encoding.UTF8.GetBytes(reply + "\n");
+                        pipe.Write(outBytes, 0, outBytes.Length);
+                        pipe.Flush();
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(250);
+                }
+                finally
+                {
+                    if (pipe != null)
+                    {
+                        try { pipe.Dispose(); } catch { }
+                    }
+                }
+            }
         }
 
         private void RunClassroomPolicyLoop()

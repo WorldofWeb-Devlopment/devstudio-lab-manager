@@ -13,6 +13,7 @@ import { SoftwareUpdatesPage } from '@/pages/SoftwareUpdatesPage';
 import { MonitoringPage } from '@/pages/MonitoringPage';
 import { SoftwareDeploymentPage } from '@/pages/SoftwareDeploymentPage';
 import { ClassroomControlsPage } from '@/pages/ClassroomControlsPage';
+import { FileSharePage } from '@/pages/FileSharePage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -42,6 +43,7 @@ export function App() {
             <Route path="updates" element={<SoftwareUpdatesPage />} />
             <Route path="monitoring" element={<MonitoringPage />} />
             <Route path="controls" element={<ClassroomControlsPage />} />
+            <Route path="files" element={<FileSharePage />} />
             <Route path="deployments" element={<SoftwareDeploymentPage />} />
             <Route path="*" element={<Navigate to="/computers" replace />} />
           </Route>

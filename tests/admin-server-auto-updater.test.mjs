@@ -98,7 +98,7 @@ test('Compiled SMBM-Lab-Admin-Updater.exe verifies Ed25519 + SHA-256 + downgrade
 
     const manifest = {
       component: 'admin_server',
-      version: '1.4.0',
+      version: '1.5.0',
       fileName: 'SMBM-Lab-Admin-Setup.exe',
       sizeBytes: installerBuf.length,
       sha256: crypto.createHash('sha256').update(installerBuf).digest('hex').toUpperCase(),
@@ -120,7 +120,7 @@ test('Compiled SMBM-Lab-Admin-Updater.exe verifies Ed25519 + SHA-256 + downgrade
       '--current-version', '1.0.0',
     ]);
     assert.equal(ok.code, 0, ok.stderr);
-    assert.match(ok.stdout, /VERIFIED v1\.4\.0/);
+    assert.match(ok.stdout, /VERIFIED v1\.5\.0/);
 
     // 2. Rogue signature rejected
     const rogueSig = crypto.sign(null, buildCanonicalManifestBytes(manifest), rogue.privateKey).toString('base64');
@@ -158,7 +158,7 @@ test('Compiled SMBM-Lab-Admin-Updater.exe verifies Ed25519 + SHA-256 + downgrade
       planPath,
       JSON.stringify({
         packageId: 'upd-test-1',
-        targetVersion: '1.4.0',
+        targetVersion: '1.5.0',
         currentVersion: '1.0.0',
         installerPath,
         manifestPath,
@@ -260,7 +260,7 @@ test('POST /api/updates/packages/:id/install-server-update enforces Super Admin,
     pkgBuf[1] = 0x5a;
     const manifest = {
       component: 'admin_server',
-      version: '1.4.0',
+      version: '1.5.0',
       fileName: 'SMBM-Lab-Admin-Setup.exe',
       sizeBytes: pkgBuf.length,
       sha256: crypto.createHash('sha256').update(pkgBuf).digest('hex').toUpperCase(),
@@ -318,7 +318,7 @@ test('POST /api/updates/packages/:id/install-server-update enforces Super Admin,
 
     const prog = await httpsReq(`${baseUrl}/api/updates/server-progress`, { token: superToken });
     assert.equal(prog.status, 200);
-    assert.equal(prog.json.targetVersion, '1.4.0');
+    assert.equal(prog.json.targetVersion, '1.5.0');
     assert.equal(prog.json.backupId, ok.json.backup.id);
 
     const actions = srv.store.raw.prepare('SELECT action FROM security_audit_logs').all().map((r) => r.action);

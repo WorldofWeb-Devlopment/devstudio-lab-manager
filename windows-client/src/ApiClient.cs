@@ -270,6 +270,127 @@ namespace SMBM.LabClient
             return SendJson("GET", url, null, cfg.DeviceToken, cfg.CertFingerprintSha256);
         }
 
+        public static ApiResponse GetNextSharedFile(ClientConfig cfg)
+        {
+            string url = cfg.ServerUrl.TrimEnd('/') + "/api/client/files/next";
+            return SendJson("GET", url, null, cfg.DeviceToken, cfg.CertFingerprintSha256);
+        }
+
+        public static ApiResponse ReportSharedFile(ClientConfig cfg, string packageId, string status, string message)
+        {
+            string url = cfg.ServerUrl.TrimEnd('/') + "/api/client/files/" + Uri.EscapeDataString(packageId) + "/report";
+            string body = "{"
+                + "\"status\":" + JsonUtil.Escape(status ?? "failed")
+                + ",\"message\":" + JsonUtil.Escape(message ?? "")
+                + "}";
+            return SendJson("POST", url, body, cfg.DeviceToken, cfg.CertFingerprintSha256);
+        }
+
+        public static ApiResponse UploadStudentWork(
+            ClientConfig cfg,
+            string filePath,
+            string studentName,
+            string classSection,
+            string periodLabel,
+            string collectRequestId)
+        {
+            ApiResponse result = new ApiResponse();
+            result.Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            if (!File.Exists(filePath))
+            {
+                result.Error = "Selected file does not exist.";
+                return result;
+            }
+
+            string url = cfg.ServerUrl.TrimEnd('/') + "/api/client/files/submit";
+            string normalizedPin = NormalizeFingerprint(cfg.CertFingerprintSha256);
+            string fileName = Path.GetFileName(filePath);
+
+            try
+            {
+                FileInfo fi = new FileInfo(filePath);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.Timeout = 300000;
+                req.ReadWriteTimeout = 300000;
+                req.AllowWriteStreamBuffering = false;
+                req.KeepAlive = false;
+                req.ContentType = "application/octet-stream";
+                req.ContentLength = fi.Length;
+                req.Headers["Authorization"] = "Bearer " + cfg.DeviceToken;
+                req.Headers["X-Student-Name"] = Uri.EscapeDataString(studentName ?? "");
+                req.Headers["X-Class-Section"] = Uri.EscapeDataString(classSection ?? "");
+                req.Headers["X-Period-Label"] = Uri.EscapeDataString(periodLabel ?? "");
+                req.Headers["X-File-Name"] = Uri.EscapeDataString(fileName);
+                if (!string.IsNullOrEmpty(collectRequestId))
+                {
+                    req.Headers["X-Collect-Request-Id"] = Uri.EscapeDataString(collectRequestId);
+                }
+
+                req.ServerCertificateValidationCallback = delegate(
+                    object sender,
+                    X509Certificate certificate,
+                    X509Chain chain,
+                    SslPolicyErrors sslPolicyErrors)
+                {
+                    if (certificate == null) return false;
+                    string actualFp = ComputeCertSha256(certificate);
+                    if (!string.IsNullOrEmpty(normalizedPin))
+                    {
+                        return FixedTimeEquals(actualFp, normalizedPin);
+                    }
+                    return sslPolicyErrors == SslPolicyErrors.None;
+                };
+
+                using (FileStream fs = File.OpenRead(filePath))
+                using (Stream outStream = req.GetRequestStream())
+                {
+                    byte[] buf = new byte[65536];
+                    int read;
+                    while ((read = fs.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        outStream.Write(buf, 0, read);
+                    }
+                }
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    result.StatusCode = (int)resp.StatusCode;
+                    result.Ok = result.StatusCode >= 200 && result.StatusCode < 300;
+                    using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        result.Data = JsonUtil.ParseFlatObject(reader.ReadToEnd());
+                    }
+                }
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response is HttpWebResponse)
+                {
+                    HttpWebResponse errResp = (HttpWebResponse)ex.Response;
+                    result.StatusCode = (int)errResp.StatusCode;
+                    using (StreamReader reader = new StreamReader(errResp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        result.Data = JsonUtil.ParseFlatObject(reader.ReadToEnd());
+                        string msg;
+                        result.Error = (result.Data.TryGetValue("error", out msg) && !string.IsNullOrEmpty(msg))
+                            ? msg
+                            : ("Server returned HTTP " + result.StatusCode);
+                    }
+                }
+                else
+                {
+                    result.Error = ex.Message;
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex.Message;
+            }
+            return result;
+        }
+
         public static ApiResponse GetClassroomState(ClientConfig cfg)
         {
             string url = cfg.ServerUrl.TrimEnd('/') + "/api/client/classroom/state";

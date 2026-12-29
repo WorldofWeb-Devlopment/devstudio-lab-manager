@@ -53,6 +53,7 @@ if ($hasNet8Sdk) {
     $svcSources = Get-ChildItem (Join-Path $scriptDir "service") -Filter "*.cs" | ForEach-Object { $_.FullName }
     & $csc /nologo /target:exe /optimize+ /platform:anycpu /out:$serviceExe `
         /reference:System.dll /reference:System.Core.dll /reference:System.Security.dll `
+        /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
         /reference:System.ServiceProcess.dll /reference:System.DirectoryServices.AccountManagement.dll `
         $sharedCore $svcSources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -64,6 +65,7 @@ if ($hasNet8Sdk) {
     )
     & $csc /nologo /target:winexe /optimize+ /platform:anycpu /out:$trayExe `
         /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll `
+        /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
         /reference:System.Windows.Forms.dll `
         $traySources
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

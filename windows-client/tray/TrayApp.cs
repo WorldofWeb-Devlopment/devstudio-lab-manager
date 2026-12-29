@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -85,6 +87,220 @@ namespace SMBM.LabClient
         }
     }
 
+    internal sealed class SubmitWorkForm : Form
+    {
+        private readonly TextBox txtName;
+        private readonly ComboBox cmbClass;
+        private readonly TextBox txtFile;
+        private readonly Label lblStatus;
+        private readonly Button btnSend;
+        private string selectedPath = "";
+        private bool isTempZip;
+        private readonly string collectRequestId;
+        private readonly string periodLabel;
+
+        public SubmitWorkForm(string prefillClass, string prefillPeriod, string instructions, string reqId)
+        {
+            collectRequestId = reqId ?? "";
+            periodLabel = prefillPeriod ?? "";
+
+            Text = "Submit Work to Teacher — SMBM Lab";
+            ClientSize = new Size(440, 320);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(245, 245, 247);
+            Font = new Font("Segoe UI", 9f);
+            TopMost = true;
+
+            Label hdr = new Label();
+            hdr.Text = "Submit My Lab Work";
+            hdr.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            hdr.ForeColor = Color.FromArgb(29, 29, 31);
+            hdr.Location = new Point(20, 14);
+            hdr.AutoSize = true;
+            Controls.Add(hdr);
+
+            Label sub = new Label();
+            sub.Text = string.IsNullOrEmpty(instructions)
+                ? "Enter your Name and Class so your teacher knows this file is yours."
+                : instructions;
+            sub.Font = new Font("Segoe UI", 8.25f);
+            sub.ForeColor = Color.FromArgb(99, 99, 102);
+            sub.Location = new Point(20, 38);
+            sub.Size = new Size(400, 30);
+            Controls.Add(sub);
+
+            Label l1 = new Label(); l1.Text = "Student Name *"; l1.Location = new Point(20, 76); l1.AutoSize = true; l1.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold); Controls.Add(l1);
+            txtName = new TextBox(); txtName.Location = new Point(20, 96); txtName.Size = new Size(255, 25); Controls.Add(txtName);
+
+            Label l2 = new Label(); l2.Text = "Class & Section *"; l2.Location = new Point(290, 76); l2.AutoSize = true; l2.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold); Controls.Add(l2);
+            cmbClass = new ComboBox();
+            cmbClass.Location = new Point(290, 96);
+            cmbClass.Size = new Size(130, 25);
+            string[] classes = new string[] { "6A","6B","6C","7A","7B","7C","8A","8B","8C","9A","9B","9C","10A","10B","10C","11A","11B","12A","12B" };
+            for (int i = 0; i < classes.Length; i++) cmbClass.Items.Add(classes[i]);
+            if (!string.IsNullOrEmpty(prefillClass)) cmbClass.Text = prefillClass;
+            Controls.Add(cmbClass);
+
+            Label l3 = new Label(); l3.Text = "File or Folder *"; l3.Location = new Point(20, 134); l3.AutoSize = true; l3.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold); Controls.Add(l3);
+            txtFile = new TextBox(); txtFile.Location = new Point(20, 154); txtFile.Size = new Size(400, 25); txtFile.ReadOnly = true; Controls.Add(txtFile);
+
+            Button btnPickFile = new Button();
+            btnPickFile.Text = "Choose File...";
+            btnPickFile.Location = new Point(20, 186);
+            btnPickFile.Size = new Size(125, 30);
+            btnPickFile.Click += delegate
+            {
+                using (OpenFileDialog ofd = new OpenFileDialog())
+                {
+                    ofd.Title = "Choose your completed work file";
+                    if (ofd.ShowDialog() == DialogResult.OK)
+                    {
+                        CleanupTempZip();
+                        selectedPath = ofd.FileName;
+                        txtFile.Text = selectedPath;
+                    }
+                }
+            };
+            Controls.Add(btnPickFile);
+
+            Button btnPickFolder = new Button();
+            btnPickFolder.Text = "Choose Folder (ZIP)...";
+            btnPickFolder.Location = new Point(155, 186);
+            btnPickFolder.Size = new Size(155, 30);
+            btnPickFolder.Click += delegate
+            {
+                using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                {
+                    fbd.Description = "Select your project folder (it will be zipped automatically).";
+                    if (fbd.ShowDialog() == DialogResult.OK && !string.IsNullOrEmpty(fbd.SelectedPath))
+                    {
+                        try
+                        {
+                            CleanupTempZip();
+                            string folderName = new DirectoryInfo(fbd.SelectedPath).Name;
+                            string zipPath = Path.Combine(Path.GetTempPath(), "SMBM-" + folderName + "-" + DateTime.Now.ToString("HHmmss") + ".zip");
+                            ZipFile.CreateFromDirectory(fbd.SelectedPath, zipPath);
+                            selectedPath = zipPath;
+                            isTempZip = true;
+                            txtFile.Text = fbd.SelectedPath + " (zipped)";
+                        }
+                        catch (Exception ex)
+                        {
+                            lblStatus.ForeColor = Color.FromArgb(220, 38, 38);
+                            lblStatus.Text = "Folder zip error: " + ex.Message;
+                        }
+                    }
+                }
+            };
+            Controls.Add(btnPickFolder);
+
+            lblStatus = new Label();
+            lblStatus.Text = "No password needed · Sent securely over school LAN.";
+            lblStatus.Font = new Font("Segoe UI", 8.25f);
+            lblStatus.ForeColor = Color.FromArgb(99, 99, 102);
+            lblStatus.Location = new Point(20, 228);
+            lblStatus.Size = new Size(400, 32);
+            Controls.Add(lblStatus);
+
+            btnSend = new Button();
+            btnSend.Text = "Send to Teacher";
+            btnSend.BackColor = Color.FromArgb(0, 113, 227);
+            btnSend.ForeColor = Color.White;
+            btnSend.FlatStyle = FlatStyle.Flat;
+            btnSend.Location = new Point(285, 270);
+            btnSend.Size = new Size(135, 34);
+            btnSend.Click += OnSendClick;
+            Controls.Add(btnSend);
+
+            Button btnCancel = new Button();
+            btnCancel.Text = "Cancel";
+            btnCancel.Location = new Point(195, 270);
+            btnCancel.Size = new Size(82, 34);
+            btnCancel.Click += delegate { Close(); };
+            Controls.Add(btnCancel);
+
+            FormClosed += delegate { CleanupTempZip(); };
+        }
+
+        private void CleanupTempZip()
+        {
+            if (isTempZip && !string.IsNullOrEmpty(selectedPath))
+            {
+                try { if (File.Exists(selectedPath)) File.Delete(selectedPath); } catch { }
+            }
+            isTempZip = false;
+        }
+
+        private void OnSendClick(object sender, EventArgs e)
+        {
+            string sName = txtName.Text.Trim();
+            string sClass = cmbClass.Text.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(sName)) { lblStatus.ForeColor = Color.FromArgb(220, 38, 38); lblStatus.Text = "Please enter your name."; return; }
+            if (string.IsNullOrEmpty(sClass)) { lblStatus.ForeColor = Color.FromArgb(220, 38, 38); lblStatus.Text = "Please choose or type your class & section."; return; }
+            if (string.IsNullOrEmpty(selectedPath) || !File.Exists(selectedPath)) { lblStatus.ForeColor = Color.FromArgb(220, 38, 38); lblStatus.Text = "Please choose a file or folder."; return; }
+
+            btnSend.Enabled = false;
+            lblStatus.ForeColor = Color.FromArgb(0, 113, 227);
+            lblStatus.Text = "Uploading to teacher securely...";
+            string pathCopy = selectedPath;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false;
+                string msg = "Unable to connect to SMBMLabClientService.";
+                try
+                {
+                    string reqJson = JsonUtil.BuildObject(
+                        "studentName", sName,
+                        "classSection", sClass,
+                        "periodLabel", periodLabel,
+                        "filePath", pathCopy,
+                        "collectRequestId", collectRequestId);
+
+                    using (NamedPipeClientStream pipe = new NamedPipeClientStream(".", "SMBMLabSubmitPipe", PipeDirection.InOut))
+                    {
+                        pipe.Connect(5000);
+                        byte[] outBytes = Encoding.UTF8.GetBytes(reqJson + "\n");
+                        pipe.Write(outBytes, 0, outBytes.Length);
+                        pipe.Flush();
+                        using (StreamReader reader = new StreamReader(pipe, Encoding.UTF8))
+                        {
+                            string reply = reader.ReadLine();
+                            if (!string.IsNullOrEmpty(reply))
+                            {
+                                Dictionary<string, string> res = JsonUtil.ParseFlatObject(reply);
+                                string okVal;
+                                ok = res.TryGetValue("ok", out okVal) && string.Equals(okVal, "true", StringComparison.OrdinalIgnoreCase);
+                                string mVal;
+                                if (res.TryGetValue("message", out mVal) && !string.IsNullOrEmpty(mVal)) msg = mVal;
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    msg = ex.Message;
+                }
+
+                BeginInvoke(new Action(delegate
+                {
+                    btnSend.Enabled = true;
+                    if (ok)
+                    {
+                        MessageBox.Show("Your work has been submitted to your teacher!", "Submitted", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        Close();
+                    }
+                    else
+                    {
+                        lblStatus.ForeColor = Color.FromArgb(220, 38, 38);
+                        lblStatus.Text = msg;
+                    }
+                }));
+            });
+        }
+    }
+
     internal sealed class TrayStatusForm : Form
     {
         private readonly NotifyIcon trayIcon;
@@ -101,6 +317,8 @@ namespace SMBM.LabClient
         private readonly System.Windows.Forms.Timer refreshTimer;
         private bool forceExit;
         private string lastNoticeId = "";
+        private string lastOpenFileId = "";
+        private string lastCollectId = "";
         private volatile bool trayStopping;
         private Thread screenThread;
         private ScreenLockOverlayForm lockOverlay;
@@ -191,12 +409,22 @@ namespace SMBM.LabClient
             lblLastJob = AddRow(card, "Last Job:", 208);
 
             Label note = new Label();
-            note.Text = "Lab Monitoring Active (when teacher views)";
+            note.Text = "Lab Monitoring Active";
             note.Font = new Font("Segoe UI", 8f);
             note.ForeColor = Color.FromArgb(134, 134, 139);
             note.Location = new Point(18, 322);
-            note.Size = new Size(294, 18);
+            note.Size = new Size(188, 18);
             Controls.Add(note);
+
+            Button btnSubmit = new Button();
+            btnSubmit.Text = "Submit Work";
+            btnSubmit.FlatStyle = FlatStyle.Flat;
+            btnSubmit.BackColor = Color.FromArgb(0, 113, 227);
+            btnSubmit.ForeColor = Color.White;
+            btnSubmit.Location = new Point(214, 316);
+            btnSubmit.Size = new Size(98, 30);
+            btnSubmit.Click += delegate { new SubmitWorkForm("", "", "", "").Show(); };
+            Controls.Add(btnSubmit);
 
             Button btnHide = new Button();
             btnHide.Text = "Hide to Tray";
@@ -208,6 +436,7 @@ namespace SMBM.LabClient
             Controls.Add(btnHide);
 
             trayMenu = new ContextMenuStrip();
+            trayMenu.Items.Add("Submit Work to Teacher...", null, delegate { new SubmitWorkForm("", "", "", "").Show(); });
             trayMenu.Items.Add("Open Status Window", null, delegate { ShowAndFocus(); });
             trayMenu.Items.Add("Refresh Now", null, delegate { RefreshFromServiceAsync(); });
             trayMenu.Items.Add(new ToolStripSeparator());
@@ -502,6 +731,8 @@ namespace SMBM.LabClient
                 BeginInvoke(new Action(delegate
                 {
                     CheckPendingUpdateNotice();
+                    CheckPendingFileOpenNotice();
+                    CheckPendingCollectPromptNotice();
                     if (string.IsNullOrEmpty(json))
                     {
                         lblState.Text = "Service Not Running";
@@ -529,6 +760,51 @@ namespace SMBM.LabClient
                     trayIcon.Text = "SMBM Lab Client — " + state;
                 }));
             });
+        }
+
+        private void CheckPendingFileOpenNotice()
+        {
+            try
+            {
+                string p = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "SMBM Lab Manager", "pending-file-open.json");
+                if (!File.Exists(p)) return;
+                Dictionary<string, string> n = JsonUtil.ParseFlatObject(File.ReadAllText(p, Encoding.UTF8));
+                string id = Get(n, "id");
+                string targetPath = Get(n, "path");
+                if (id == "—" || id == lastOpenFileId || targetPath == "—") return;
+                lastOpenFileId = id;
+                if (File.Exists(targetPath) || Directory.Exists(targetPath))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(targetPath);
+                    psi.UseShellExecute = true;
+                    Process.Start(psi);
+                    trayIcon.ShowBalloonTip(4000, "New Lab File from Teacher", Get(n, "title") + " saved to Lab Files.", ToolTipIcon.Info);
+                }
+            }
+            catch { }
+        }
+
+        private void CheckPendingCollectPromptNotice()
+        {
+            try
+            {
+                string p = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "SMBM Lab Manager", "pending-collect-prompt.json");
+                if (!File.Exists(p)) return;
+                Dictionary<string, string> n = JsonUtil.ParseFlatObject(File.ReadAllText(p, Encoding.UTF8));
+                string id = Get(n, "id");
+                if (id == "—" || id == lastCollectId) return;
+                lastCollectId = id;
+                string cls = Get(n, "classSection"); if (cls == "—") cls = "";
+                string per = Get(n, "periodLabel"); if (per == "—") per = "";
+                string inst = Get(n, "instructions"); if (inst == "—") inst = "";
+                trayIcon.ShowBalloonTip(5000, "Teacher Requested Your Work", "Please submit your completed file.", ToolTipIcon.Info);
+                new SubmitWorkForm(cls, per, inst, id).Show();
+            }
+            catch { }
         }
 
         private void CheckPendingUpdateNotice()

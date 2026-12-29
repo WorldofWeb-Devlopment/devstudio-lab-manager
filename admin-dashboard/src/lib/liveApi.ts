@@ -1223,6 +1223,78 @@ export const liveApi = {
     request<{ ok: boolean; count: number; blockedApps: string[] }>('/api/classroom/apps', { method: 'POST', body }),
   setClassroomWebsites: (body: { computerIds?: string[]; blockedWebsites: string[] }) =>
     request<{ ok: boolean; count: number; blockedWebsites: string[] }>('/api/classroom/websites', { method: 'POST', body }),
+
+  // File & Folder Share + Student Work Collection v1.4.0
+  filesOverview: (params?: { date?: string; classSection?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.classSection) qs.set('classSection', params.classSection);
+    if (params?.q) qs.set('q', params.q);
+    const tail = qs.toString() ? `?${qs.toString()}` : '';
+    return request<FilesOverviewResponse>(`/api/files/overview${tail}`);
+  },
+  shareFileStream: (
+    file: File,
+    opts: {
+      title: string;
+      notes?: string;
+      extractZip: boolean;
+      autoOpen: boolean;
+      targetFolder: 'desktop' | 'documents';
+      computerIds?: string[];
+      onProgress?: (percent: number) => void;
+    },
+  ) =>
+    new Promise<{ ok: boolean; id: string; queuedCount: number; offlineWaitingCount: number }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', apiUrl('/api/files/share'));
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-Title', encodeURIComponent(opts.title || file.name));
+      if (opts.notes) xhr.setRequestHeader('X-Notes', encodeURIComponent(opts.notes));
+      xhr.setRequestHeader('X-Extract-Zip', opts.extractZip ? 'true' : 'false');
+      xhr.setRequestHeader('X-Auto-Open', opts.autoOpen ? 'true' : 'false');
+      xhr.setRequestHeader('X-Target-Folder', opts.targetFolder);
+      if (opts.computerIds && opts.computerIds.length > 0) {
+        xhr.setRequestHeader('X-Computer-Ids', encodeURIComponent(opts.computerIds.join(',')));
+      }
+      const csrf = readCsrfCookie() || inMemoryCsrfToken;
+      if (csrf) xhr.setRequestHeader('X-CSRF-Token', csrf);
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && opts.onProgress) {
+          opts.onProgress(Math.round((ev.loaded / ev.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const j = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+          else reject(new Error(j.error || `Upload failed (HTTP ${xhr.status}).`));
+        } catch {
+          reject(new Error(`Upload failed (HTTP ${xhr.status}).`));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Network error during file upload.'));
+      xhr.send(file);
+    }),
+  deleteSharedFile: (id: string) =>
+    request<{ ok: boolean }>(`/api/files/share/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  requestStudentWork: (body: { classSection: string; periodLabel?: string; instructions?: string; computerIds?: string[] }) =>
+    request<{ ok: boolean; count: number; classSection: string }>('/api/files/collect/request', { method: 'POST', body }),
+  downloadSubmissionUrl: (id: string) => apiUrl(`/api/files/submissions/${encodeURIComponent(id)}/download`),
+  downloadSubmissionsZipUrl: (params?: { date?: string; classSection?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.classSection) qs.set('classSection', params.classSection);
+    const tail = qs.toString() ? `?${qs.toString()}` : '';
+    return apiUrl(`/api/files/submissions/download-zip${tail}`);
+  },
+  deleteSubmission: (id: string) =>
+    request<{ ok: boolean }>(`/api/files/submissions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearSubmissions: (body: { date?: string; olderThanDays?: number }) =>
+    request<{ ok: boolean; deletedCount: number }>('/api/files/submissions/clear', { method: 'POST', body }),
 };
 
 export interface TrustedUpdatePublisher {
@@ -1430,4 +1502,70 @@ export interface ClassroomOverviewResponse {
   computers: ClassroomComputerRow[];
   recentCommands: ClassroomCommandRow[];
   protectedApps: string[];
+}
+
+export interface SharedFileDeliveryRow {
+  computerId: string;
+  hostname: string;
+  ipAddress: string;
+  onlineStatus: string;
+  status: string;
+  message: string;
+  updatedAtIso: string;
+}
+
+export interface SharedFilePackageRow {
+  id: string;
+  title: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  extractZip: boolean;
+  autoOpen: boolean;
+  targetFolder: 'desktop' | 'documents';
+  notes: string;
+  uploadedBy: string;
+  createdAtIso: string;
+  fileExists: boolean;
+  counts: {
+    total: number;
+    delivered: number;
+    pending: number;
+    offlineWaiting: number;
+    failed: number;
+  };
+  deliveries: SharedFileDeliveryRow[];
+}
+
+export interface StudentSubmissionRow {
+  id: string;
+  computerId: string | null;
+  hostname: string;
+  studentName: string;
+  classSection: string;
+  periodLabel: string;
+  fileName: string;
+  sizeBytes: number;
+  submissionDate: string;
+  submittedAtIso: string;
+  fileExists: boolean;
+}
+
+export interface FilesOverviewResponse {
+  sharedFiles: SharedFilePackageRow[];
+  submissions: StudentSubmissionRow[];
+  filters: { classes: string[]; dates: string[] };
+  computers: Array<{
+    id: string;
+    hostname: string;
+    ipAddress: string;
+    groupId: string;
+    onlineStatus: string;
+  }>;
+  storage: {
+    sharedBytes: number;
+    collectedBytes: number;
+    totalBytes: number;
+    maxFileSizeMb: number;
+  };
 }

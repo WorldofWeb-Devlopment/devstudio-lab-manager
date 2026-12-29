@@ -328,10 +328,10 @@ test('Software Updates: Super Admin only, Ed25519 signature & SHA-256 verificati
     assert.equal(rep.status, 200);
 
     // 10. Import valid signed Admin Server v1.2.0, schedule, backup+stage, and rollback
-    const serverExe = makeFakePeInstaller('server-1.4.0');
+    const serverExe = makeFakePeInstaller('server-1.5.0');
     const serverSigned = signPkg(serverExe, {
       component: 'admin_server',
-      version: '1.4.0',
+      version: '1.5.0',
       fileName: 'SMBM-Lab-Admin-Setup.exe',
       publisherId: 'smbm-official',
       privateKey: trustedPair.privateKey,

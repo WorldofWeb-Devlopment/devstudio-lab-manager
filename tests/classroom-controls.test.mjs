@@ -56,7 +56,7 @@ test('v1.3.0 Classroom Controls: RBAC, Lock/Unlock, Power, Internet, USB, Apps, 
     // 1. Health version === 1.3.0
     const health = await httpsReq(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, '1.3.0');
+    assert.equal(health.json.version, '1.4.0');
 
     // 2. Super Admin setup
     const setup = await httpsReq(`${baseUrl}/api/auth/setup`, {

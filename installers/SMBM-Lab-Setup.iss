@@ -9,7 +9,7 @@
 ;   5. Finish
 
 #define AppName "SMBM Lab Client"
-#define AppVersion "1.3.0"
+#define AppVersion "1.4.0"
 #define AppPublisher "DNU SMBM National Public School"
 #define ServiceName "SMBMLabClientService"
 #define DefaultServerUrl "https://192.168.0.226:8443"

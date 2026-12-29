@@ -164,6 +164,24 @@ export const PERMISSION_CATALOG = [
     superAdminExclusive: false,
     defaultLabAdmin: false,
   },
+  {
+    key: 'classroom.file_share',
+    category: 'CLASSROOM MANAGEMENT',
+    label: 'File and Folder Share',
+    description: 'Push images, PDFs, documents, and ZIP folders directly to student Desktop Lab Files.',
+    implemented: true,
+    superAdminExclusive: false,
+    defaultLabAdmin: true,
+  },
+  {
+    key: 'classroom.collect_work',
+    category: 'CLASSROOM MANAGEMENT',
+    label: 'Collect Student Work',
+    description: 'Request, filter, and download student work organized by date, class, computer, and name.',
+    implemented: true,
+    superAdminExclusive: false,
+    defaultLabAdmin: true,
+  },
 
   // REPORTS
   {

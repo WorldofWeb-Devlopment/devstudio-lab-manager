@@ -22,6 +22,7 @@ import {
   Eye,
   PackagePlus,
   Sliders,
+  FolderUp,
 } from 'lucide-react';
 import { APP_VERSION, ROLE_DEFINITIONS, type RoleKey } from '@shared/index';
 import { useLabStore } from '@/store/useLabStore';
@@ -104,15 +105,21 @@ export function AppShell() {
     'classroom.app_restrict',
     'classroom.website_restrict',
   ].some((p) => adminUser?.permissions?.includes(p));
+  const labCanFiles = isLabAdmin && [
+    'classroom.file_share',
+    'classroom.collect_work',
+  ].some((p) => adminUser?.permissions?.includes(p));
   const monitoringNavItem: NavItem = { to: '/monitoring', label: 'Screen Monitoring', icon: Eye };
   const controlsNavItem: NavItem = { to: '/controls', label: 'Classroom Controls', icon: Sliders };
+  const filesNavItem: NavItem = { to: '/files', label: 'File Share', icon: FolderUp };
   const visibleCoreNav = isLabAdmin
     ? [
         ...LAB_ADMIN_NAV_ITEMS,
         ...(labCanMonitor ? [monitoringNavItem] : []),
         ...(labCanControl ? [controlsNavItem] : []),
+        ...(labCanFiles ? [filesNavItem] : []),
       ]
-    : [...LAB_ADMIN_NAV_ITEMS, monitoringNavItem, controlsNavItem, ...SUPER_ONLY_CORE_NAV_ITEMS];
+    : [...LAB_ADMIN_NAV_ITEMS, monitoringNavItem, controlsNavItem, filesNavItem, ...SUPER_ONLY_CORE_NAV_ITEMS];
   const pendingEnrollCount = isLive
     ? liveRequests.filter((r) => r.status === 'pending').length
     : demoEnrollRequests.filter((r) => r.status === 'pending').length;
@@ -174,6 +181,7 @@ export function AppShell() {
     ...labAllowedPaths,
     ...(labCanMonitor ? ['/monitoring'] : []),
     ...(labCanControl ? ['/controls'] : []),
+    ...(labCanFiles ? ['/files'] : []),
   ];
   if (isLabAdmin && !effectiveLabAllowedPaths.includes(location.pathname)) {
     return <Navigate to="/computers" replace />;

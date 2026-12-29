@@ -17,7 +17,7 @@ import { inspectCertCompatibility } from './tls.mjs';
 import { detectLanAddresses, BACKEND_ROOT, PROJECT_ROOT } from './config.mjs';
 
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
-const SOFTWARE_VERSION = '1.3.0';
+const SOFTWARE_VERSION = '1.4.0';
 const MIN_AUTO_MIGRATION_CLIENT_VERSION = '1.1.0';
 
 export const TRANSFER_CATEGORIES = [

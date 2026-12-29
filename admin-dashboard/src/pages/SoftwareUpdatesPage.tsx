@@ -532,7 +532,7 @@ export function SoftwareUpdatesPage() {
               <Server className="h-4 w-4 text-[var(--accent)]" /> Admin Server Version
             </div>
             <div className="text-2xl font-semibold tabular-nums">
-              v{data?.installed.adminServerVersion ?? '1.3.0'}
+              v{data?.installed.adminServerVersion ?? '1.4.0'}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
               {data?.available.adminServer
@@ -551,7 +551,7 @@ export function SoftwareUpdatesPage() {
               <Monitor className="h-4 w-4 text-[var(--accent)]" /> Student Client Version (Bundled)
             </div>
             <div className="text-2xl font-semibold tabular-nums">
-              v{data?.installed.studentClientBundledVersion ?? '1.3.0'}
+              v{data?.installed.studentClientBundledVersion ?? '1.4.0'}
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
               {data?.available.studentClient

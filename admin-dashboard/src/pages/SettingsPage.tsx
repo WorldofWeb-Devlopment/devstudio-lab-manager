@@ -292,10 +292,10 @@ function LiveSettingsView() {
               <div>
                 <div className="font-medium">About &amp; Installed Versions</div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  Admin Server <span className="font-mono font-medium text-[var(--text-primary)]">v{health?.version ?? '1.3.0'}</span> · Student Client <span className="font-mono font-medium text-[var(--text-primary)]">v{health?.clientVersion ?? '1.1.0'}</span>
+                  Admin Server <span className="font-mono font-medium text-[var(--text-primary)]">v{health?.version ?? '1.4.0'}</span> · Student Client <span className="font-mono font-medium text-[var(--text-primary)]">v{health?.clientVersion ?? '1.1.0'}</span>
                 </div>
               </div>
-              <Badge tone="accent">v{health?.version ?? '1.3.0'}</Badge>
+              <Badge tone="accent">v{health?.version ?? '1.4.0'}</Badge>
             </div>
             <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between">
               <span className="text-[11px] text-[var(--text-secondary)]">

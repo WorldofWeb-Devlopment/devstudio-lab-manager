@@ -902,6 +902,63 @@ export function openDatabase(dbPath, defaults) {
       updated_at TEXT NOT NULL,
       FOREIGN KEY (computer_id) REFERENCES computers(id) ON DELETE CASCADE
     );
+
+    -- File & Folder Share + Student Work Collection v1.4.0
+    CREATE TABLE IF NOT EXISTS shared_file_packages (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      stored_path TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      extract_zip INTEGER NOT NULL DEFAULT 0,
+      auto_open INTEGER NOT NULL DEFAULT 0,
+      target_folder TEXT NOT NULL DEFAULT 'desktop' CHECK(target_folder IN ('desktop', 'documents')),
+      notes TEXT,
+      uploaded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS shared_file_deliveries (
+      package_id TEXT NOT NULL,
+      computer_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      message TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (package_id, computer_id),
+      FOREIGN KEY (package_id) REFERENCES shared_file_packages(id) ON DELETE CASCADE,
+      FOREIGN KEY (computer_id) REFERENCES computers(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS student_submissions (
+      id TEXT PRIMARY KEY,
+      computer_id TEXT,
+      hostname TEXT NOT NULL,
+      student_name TEXT NOT NULL,
+      class_section TEXT NOT NULL,
+      period_label TEXT,
+      file_name TEXT NOT NULL,
+      stored_path TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL,
+      submission_date TEXT NOT NULL,
+      submitted_at TEXT NOT NULL,
+      FOREIGN KEY (computer_id) REFERENCES computers(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS collect_work_requests (
+      id TEXT PRIMARY KEY,
+      computer_id TEXT NOT NULL,
+      class_section TEXT NOT NULL,
+      period_label TEXT,
+      instructions TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'prompted', 'submitted', 'expired')),
+      expires_at TEXT NOT NULL,
+      requested_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (computer_id) REFERENCES computers(id) ON DELETE CASCADE
+    );
   `);
 
   // Non-destructive migration for v1.1.0 Auto-Updater progress/retry columns and flexible status CHECK

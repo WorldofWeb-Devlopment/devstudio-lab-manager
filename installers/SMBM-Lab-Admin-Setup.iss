@@ -9,7 +9,7 @@
 ;   5. Ready -> Install -> Finish (desktop shortcut + open HTTPS dashboard)
 
 #define AppName "SMBM Lab Manager Admin Server"
-#define AppVersion "1.3.0"
+#define AppVersion "1.4.0"
 #define AppPublisher "DNU SMBM National Public School"
 #define ServiceName "SMBMLabAdminService"
 #define DefaultPort "8443"
