@@ -1,0 +1,46 @@
+# Dependencies & build outputs
+node_modules/
+admin-dashboard/dist/
+installers/output/
+installers/stage-admin/
+*.exe
+*.msi
+*.zip
+
+# Secrets, environment files & private keys (NEVER COMMIT!)
+.env
+.env.*
+!.env.example
+.master-key
+.backup-key
+.owner-migration-token
+backend/certs/
+certs/
+*.pem
+*.key
+*.crt
+*.pfx
+*.p12
+*.smbmupd.json
+*.smbmbak
+trusted-publishers.json
+
+# Live SQLite databases & runtime storage
+database/*.sqlite
+database/*.sqlite-wal
+database/*.sqlite-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+software-repo/
+updates/
+backups/
+logs/
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

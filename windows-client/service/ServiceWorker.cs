@@ -1,0 +1,718 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+
+namespace SMBM.LabClient
+{
+    /// <summary>
+    /// Core background worker hosted inside SMBM-Lab-Service.exe.
+    /// - Automatic startup & reconnection with exponential backoff (5s -> 10s -> 20s -> 30s -> 60s)
+    /// - Preserves TLS 1.2 certificate pinning & respects admin revocation immediately
+    /// - Exposes read-only status over local Named Pipe IPC (ZERO device tokens exposed!)
+    /// - Executes approved provisioning jobs via LocalAccountManager (Dry-Run default!)
+    /// </summary>
+    internal sealed class ServiceWorker
+    {
+        public const string PipeName = "SMBMLabClientPipe";
+        public const string ScreenPipeName = "SMBMLabScreenPipe";
+
+        private readonly string configPath;
+        private readonly DataProtectionScope dpapiScope;
+        private readonly string logPath;
+        private readonly string ledgerPath;
+        private readonly object stateLock = new object();
+
+        private volatile bool stopping;
+        private Thread workerThread;
+        private Thread ipcThread;
+        private Thread screenPipeThread;
+        private Thread classroomThread;
+
+        private string stateLabel = "Starting";
+        private string statusDetail = "Initializing service...";
+        private string serverUrl = "";
+        private string computerName = DeviceIdentity.GetComputerName();
+        private string lastConnected = "—";
+        private string lastJobResult = "None";
+        private bool provisioningLive = false;
+        private bool revoked = false;
+        private int backoffSeconds = 5;
+        private DateTime lastUpdateCheckUtc = DateTime.MinValue;
+        private int updaterRunning = 0;
+        private DateTime lastDeployCheckUtc = DateTime.MinValue;
+        private int deployRunning = 0;
+
+        private readonly object classroomLock = new object();
+        private bool screenLocked = false;
+        private string lockMessage = "Please pay attention to your teacher.";
+        private int appliedPolicyVersion = 0;
+        private string activeBlockedAppsCsv = "";
+
+        public ServiceWorker(string configPath, DataProtectionScope dpapiScope, string logPath, string ledgerPath)
+        {
+            this.configPath = configPath;
+            this.dpapiScope = dpapiScope;
+            this.logPath = logPath;
+            this.ledgerPath = ledgerPath;
+        }
+
+        public void Start()
+        {
+            stopping = false;
+            Log("Service worker starting (config: " + configPath + ").");
+
+            workerThread = new Thread(RunLoop);
+            workerThread.IsBackground = true;
+            workerThread.Name = "SMBM-HeartbeatWorker";
+            workerThread.Start();
+
+            ipcThread = new Thread(RunPipeServer);
+            ipcThread.IsBackground = true;
+            ipcThread.Name = "SMBM-IpcPipe";
+            ipcThread.Start();
+
+            screenPipeThread = new Thread(RunScreenPipeServer);
+            screenPipeThread.IsBackground = true;
+            screenPipeThread.Name = "SMBM-ScreenPipe";
+            screenPipeThread.Start();
+
+            classroomThread = new Thread(RunClassroomPolicyLoop);
+            classroomThread.IsBackground = true;
+            classroomThread.Name = "SMBM-ClassroomPolicy";
+            classroomThread.Start();
+        }
+
+        public void Stop()
+        {
+            stopping = true;
+            Log("Service worker stopping gracefully.");
+            try
+            {
+                ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                {
+                    ApiClient.Disconnect(cfg);
+                }
+            }
+            catch
+            {
+                // Best-effort graceful disconnect
+            }
+            if (workerThread != null) workerThread.Join(3000);
+        }
+
+        private void UpdateState(string state, string detail, string url, string host, string connected, bool liveProv, string jobMsg)
+        {
+            lock (stateLock)
+            {
+                stateLabel = state;
+                statusDetail = detail;
+                if (!string.IsNullOrEmpty(url)) serverUrl = url;
+                if (!string.IsNullOrEmpty(host)) computerName = host;
+                if (!string.IsNullOrEmpty(connected)) lastConnected = connected;
+                provisioningLive = liveProv;
+                if (jobMsg != null) lastJobResult = jobMsg;
+            }
+        }
+
+        public string GetStatusJson()
+        {
+            lock (stateLock)
+            {
+                return JsonUtil.BuildObject(
+                    "serviceState", stateLabel,
+                    "detail", statusDetail,
+                    "serverUrl", serverUrl,
+                    "computerName", computerName,
+                    "ipAddress", DeviceIdentity.GetLanIpv4Address(),
+                    "windowsVersion", DeviceIdentity.GetWindowsVersionLabel(),
+                    "lastConnected", lastConnected,
+                    "provisioningMode", provisioningLive ? "Live Windows Accounts" : "Dry-Run (Safe Mode)",
+                    "lastJobResult", lastJobResult,
+                    "revoked", revoked ? "true" : "false",
+                    "clientVersion", DeviceIdentity.ClientVersion);
+            }
+        }
+
+        private void RunLoop()
+        {
+            while (!stopping)
+            {
+                int sleepSeconds = 10;
+                try
+                {
+                    ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                    if (cfg == null || string.IsNullOrEmpty(cfg.DeviceToken))
+                    {
+                        UpdateState("Not Enrolled", "Run SMBM-Lab-Client.exe or upgrade-pilot-client.ps1 to enroll this device.", "", DeviceIdentity.GetComputerName(), "—", false, null);
+                        SleepInterruptible(10);
+                        continue;
+                    }
+
+                    if (string.Equals(cfg.Status, "revoked", StringComparison.OrdinalIgnoreCase))
+                    {
+                        revoked = true;
+                        UpdateState("Revoked", "Administrator revoked this device. Heartbeats and provisioning are halted.", cfg.ServerUrl, cfg.ComputerName, "Blocked", cfg.EnableLiveAccountProvisioning, null);
+                        SleepInterruptible(30);
+                        continue;
+                    }
+
+                    ApiResponse statusResp = ApiClient.CheckStatus(cfg);
+                    if (!statusResp.Ok)
+                    {
+                        backoffSeconds = Math.Min(60, backoffSeconds * 2);
+                        UpdateState("Reconnecting", (statusResp.Error ?? "Server unreachable") + " (retry in " + backoffSeconds + "s)", cfg.ServerUrl, cfg.ComputerName, lastConnected, cfg.EnableLiveAccountProvisioning, null);
+                        SleepInterruptible(backoffSeconds);
+                        continue;
+                    }
+
+                    string status = statusResp.Data.ContainsKey("status") ? statusResp.Data["status"] : "unknown";
+                    if (status == "pending")
+                    {
+                        backoffSeconds = 5;
+                        UpdateState("Waiting for Approval", "Enrollment submitted. Waiting for administrator approval.", cfg.ServerUrl, cfg.ComputerName, "—", cfg.EnableLiveAccountProvisioning, null);
+                        SleepInterruptible(5);
+                        continue;
+                    }
+                    if (status == "rejected" || status == "revoked")
+                    {
+                        revoked = true;
+                        cfg.Status = status;
+                        ConfigStore.Save(cfg, configPath, dpapiScope);
+                        Log("Server reported device status '" + status + "'. Halting connectivity.");
+                        UpdateState(status == "revoked" ? "Revoked" : "Rejected", "Administrator " + status + " this computer. All activity stopped.", cfg.ServerUrl, cfg.ComputerName, "Blocked", cfg.EnableLiveAccountProvisioning, null);
+                        SleepInterruptible(30);
+                        continue;
+                    }
+
+                    // Approved: send heartbeat
+                    ApiResponse hb = ApiClient.SendHeartbeat(cfg);
+                    if (!hb.Ok)
+                    {
+                        if (hb.StatusCode == 403 || hb.StatusCode == 401)
+                        {
+                            revoked = true;
+                            cfg.Status = "revoked";
+                            ConfigStore.Save(cfg, configPath, dpapiScope);
+                            Log("Heartbeat rejected (" + hb.StatusCode + "). Treating as revoked.");
+                            UpdateState("Revoked", "Device authorization revoked by server.", cfg.ServerUrl, cfg.ComputerName, "Blocked", cfg.EnableLiveAccountProvisioning, null);
+                            SleepInterruptible(30);
+                            continue;
+                        }
+                        backoffSeconds = Math.Min(60, backoffSeconds * 2);
+                        UpdateState("Reconnecting", hb.Error ?? "Heartbeat failed", cfg.ServerUrl, cfg.ComputerName, lastConnected, cfg.EnableLiveAccountProvisioning, null);
+                        SleepInterruptible(backoffSeconds);
+                        continue;
+                    }
+
+                    // Connected! Reset backoff
+                    backoffSeconds = 5;
+                    revoked = false;
+                    cfg.Status = "approved";
+                    string intStr;
+                    if (hb.Data.TryGetValue("heartbeatIntervalSeconds", out intStr))
+                    {
+                        int parsed;
+                        if (int.TryParse(intStr, out parsed) && parsed >= 5) sleepSeconds = parsed;
+                    }
+
+                    // Claim and safely process at most 1 provisioning job per cycle
+                    string jobNote = ProcessNextJob(cfg);
+
+                    // Non-blocking periodic LAN auto-update check (every 30 minutes, no internet dependency)
+                    MaybeLaunchUpdater(cfg);
+
+                    // Non-blocking 3rd-party software deployment worker (every 60s, SHA-256 verified)
+                    MaybeRunDeployments(cfg);
+
+                    UpdateState(
+                        "Connected",
+                        "Authenticated HTTPS · Heartbeat every " + sleepSeconds + "s",
+                        cfg.ServerUrl,
+                        cfg.ComputerName,
+                        DateTime.Now.ToString("HH:mm:ss"),
+                        cfg.EnableLiveAccountProvisioning,
+                        jobNote);
+                }
+                catch (Exception ex)
+                {
+                    backoffSeconds = Math.Min(60, backoffSeconds * 2);
+                    Log("Worker error: " + ex.Message);
+                    UpdateState("Error", "Retrying in " + backoffSeconds + "s.", serverUrl, computerName, lastConnected, provisioningLive, null);
+                    sleepSeconds = backoffSeconds;
+                }
+
+                SleepInterruptible(sleepSeconds);
+            }
+        }
+
+        private void MaybeLaunchUpdater(ClientConfig cfg)
+        {
+            if (cfg == null || cfg.Status != "approved") return;
+            if ((DateTime.UtcNow - lastUpdateCheckUtc).TotalMinutes < 30.0) return;
+            if (Interlocked.CompareExchange(ref updaterRunning, 1, 0) != 0) return;
+            lastUpdateCheckUtc = DateTime.UtcNow;
+
+            string appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            string updaterExe = Path.Combine(appDir, "SMBM-Lab-Updater.exe");
+            string trustedKeys = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "SMBM Lab Manager", "trusted-publishers.json");
+            if (!File.Exists(updaterExe) || !File.Exists(trustedKeys))
+            {
+                Interlocked.Exchange(ref updaterRunning, 0);
+                return;
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                try
+                {
+                    System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo();
+                    psi.FileName = updaterExe;
+                    psi.Arguments = "--check-and-stage --config \"" + configPath + "\" --trusted-keys \"" + trustedKeys + "\" --install-dir \"" + appDir + "\"";
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+                    {
+                        p.WaitForExit(120000);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("Auto-updater check warning: " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref updaterRunning, 0);
+                }
+            });
+        }
+
+        public string ProcessNextJob(ClientConfig cfg)
+        {
+            ApiResponse claim = ApiClient.ClaimNextJob(cfg);
+            if (!claim.Ok) return null;
+
+            string rawJobJson;
+            if (!claim.Data.TryGetValue("job", out rawJobJson) || string.IsNullOrEmpty(rawJobJson) || rawJobJson == "null")
+            {
+                return null;
+            }
+
+            Dictionary<string, string> job = JsonUtil.ParseFlatObject(rawJobJson);
+            string jobId = job.ContainsKey("id") ? job["id"] : "";
+            string action = job.ContainsKey("action") ? job["action"] : "";
+            string username = job.ContainsKey("username") ? job["username"] : "";
+            if (string.IsNullOrEmpty(jobId)) return null;
+
+            LocalAccountManager mgr = new LocalAccountManager(cfg.EnableLiveAccountProvisioning, ledgerPath);
+            ProvisioningResult res = mgr.ExecuteJob(job);
+
+            // Scrub transient password from in-memory dictionary immediately
+            if (job.ContainsKey("temporaryPassword"))
+            {
+                job["temporaryPassword"] = "";
+            }
+
+            ApiClient.AckJob(cfg, jobId, res.Success, res.DryRun, res.Message, res.ErrorCode);
+            Log("Job " + jobId + " (" + action + " for " + username + "): success=" + res.Success + ", dryRun=" + res.DryRun + " - " + res.Message);
+            return (res.DryRun ? "[Dry-Run] " : "") + res.Message;
+        }
+
+        private static string ComputeFileSha256(string filePath)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(filePath))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("X2"));
+                return sb.ToString();
+            }
+        }
+
+        private void MaybeRunDeployments(ClientConfig cfg)
+        {
+            if (cfg == null || cfg.Status != "approved") return;
+            if ((DateTime.UtcNow - lastDeployCheckUtc).TotalSeconds < 60.0) return;
+            if (Interlocked.CompareExchange(ref deployRunning, 1, 0) != 0) return;
+            lastDeployCheckUtc = DateTime.UtcNow;
+
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                try
+                {
+                    ApiResponse next = ApiClient.GetNextDeployment(cfg);
+                    if (!next.Ok) return;
+                    string hasDep;
+                    if (!next.Data.TryGetValue("hasDeployment", out hasDep) || !string.Equals(hasDep, "true", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    string pkgId = next.Data.ContainsKey("packageId") ? next.Data["packageId"] : "";
+                    string name = next.Data.ContainsKey("name") ? next.Data["name"] : "Software";
+                    string fileName = next.Data.ContainsKey("fileName") ? Path.GetFileName(next.Data["fileName"]) : "installer.exe";
+                    string expectedSha = next.Data.ContainsKey("sha256") ? next.Data["sha256"].Trim().ToUpperInvariant() : "";
+                    string installerType = next.Data.ContainsKey("installerType") ? next.Data["installerType"].ToLowerInvariant() : "exe";
+                    string silentArgs = next.Data.ContainsKey("silentArgs") ? next.Data["silentArgs"] : "";
+                    string dlPath = next.Data.ContainsKey("downloadPath") ? next.Data["downloadPath"] : "";
+                    if (string.IsNullOrEmpty(pkgId) || string.IsNullOrEmpty(dlPath) || string.IsNullOrEmpty(expectedSha)) return;
+
+                    // Block shell chaining operators defense-in-depth on client side too
+                    if (System.Text.RegularExpressions.Regex.IsMatch(silentArgs, @"[;&|`$<>^]"))
+                    {
+                        ApiClient.ReportDeployment(cfg, pkgId, "failed", 0, -1, "Blocked unsafe silent install arguments.");
+                        Log("Blocked unsafe silentArgs for deployment " + pkgId);
+                        return;
+                    }
+
+                    string cacheDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                        "SMBM Lab Manager", "deploy-cache");
+                    Directory.CreateDirectory(cacheDir);
+                    string localPath = Path.Combine(cacheDir, pkgId + "-" + fileName);
+
+                    ApiClient.ReportDeployment(cfg, pkgId, "downloading", 15, null, "Downloading " + fileName + " over school LAN...");
+                    string dlErr;
+                    if (!ApiClient.DownloadPinnedFile(cfg, dlPath, localPath, out dlErr))
+                    {
+                        ApiClient.ReportDeployment(cfg, pkgId, "failed", 0, -1, "Download failed: " + (dlErr ?? "unknown error"));
+                        Log("Deployment download failed for " + name + ": " + dlErr);
+                        return;
+                    }
+
+                    string actualSha = ComputeFileSha256(localPath);
+                    if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(localPath); } catch { }
+                        ApiClient.ReportDeployment(cfg, pkgId, "failed", 0, -2, "SHA-256 verification failed. File deleted.");
+                        Log("Deployment SHA-256 mismatch for " + name + ". Expected " + expectedSha + " got " + actualSha);
+                        return;
+                    }
+
+                    ApiClient.ReportDeployment(cfg, pkgId, "installing", 70, null, "Verified SHA-256. Installing " + name + " silently...");
+
+                    System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo();
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    if (installerType == "msi")
+                    {
+                        psi.FileName = "msiexec.exe";
+                        psi.Arguments = "/i \"" + localPath + "\" " + (string.IsNullOrEmpty(silentArgs) ? "/qn /norestart" : silentArgs);
+                    }
+                    else
+                    {
+                        psi.FileName = localPath;
+                        psi.Arguments = string.IsNullOrEmpty(silentArgs) ? "/S" : silentArgs;
+                    }
+
+                    int exitCode = -1;
+                    using (System.Diagnostics.Process proc = System.Diagnostics.Process.Start(psi))
+                    {
+                        if (!proc.WaitForExit(10 * 60 * 1000))
+                        {
+                            try { proc.Kill(); } catch { }
+                            ApiClient.ReportDeployment(cfg, pkgId, "failed", 70, -3, "Installer timed out after 10 minutes.");
+                            Log("Deployment timed out for " + name);
+                            return;
+                        }
+                        exitCode = proc.ExitCode;
+                    }
+
+                    try { File.Delete(localPath); } catch { }
+
+                    if (exitCode == 0 || exitCode == 3010)
+                    {
+                        string msg = exitCode == 3010 ? "Installed successfully (reboot recommended)." : "Installed successfully.";
+                        ApiClient.ReportDeployment(cfg, pkgId, "installed", 100, exitCode, msg);
+                        Log("Deployment succeeded for " + name + " (exitCode=" + exitCode + ").");
+                    }
+                    else
+                    {
+                        ApiClient.ReportDeployment(cfg, pkgId, "failed", 70, exitCode, "Installer exited with code " + exitCode + ".");
+                        Log("Deployment failed for " + name + " (exitCode=" + exitCode + ").");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("Deployment worker warning: " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref deployRunning, 0);
+                }
+            });
+        }
+
+        private void RunClassroomPolicyLoop()
+        {
+            while (!stopping)
+            {
+                try
+                {
+                    ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                    {
+                        ApiResponse st = ApiClient.GetClassroomState(cfg);
+                        if (st.Ok && st.Data != null)
+                        {
+                            int version = 0;
+                            string verStr;
+                            if (st.Data.TryGetValue("policyVersion", out verStr)) int.TryParse(verStr, out version);
+
+                            bool locked = st.Data.ContainsKey("screenLocked") && string.Equals(st.Data["screenLocked"], "true", StringComparison.OrdinalIgnoreCase);
+                            string lMsg = st.Data.ContainsKey("lockMessage") ? st.Data["lockMessage"] : "Please pay attention to your teacher.";
+                            bool netBlocked = st.Data.ContainsKey("internetBlocked") && string.Equals(st.Data["internetBlocked"], "true", StringComparison.OrdinalIgnoreCase);
+                            bool usbBlocked = st.Data.ContainsKey("usbBlocked") && string.Equals(st.Data["usbBlocked"], "true", StringComparison.OrdinalIgnoreCase);
+                            string appsCsv = st.Data.ContainsKey("blockedAppsCsv") ? st.Data["blockedAppsCsv"] : "";
+                            string sitesCsv = st.Data.ContainsKey("blockedWebsitesCsv") ? st.Data["blockedWebsitesCsv"] : "";
+
+                            lock (classroomLock)
+                            {
+                                screenLocked = locked;
+                                lockMessage = string.IsNullOrEmpty(lMsg) ? "Please pay attention to your teacher." : lMsg;
+                                activeBlockedAppsCsv = appsCsv;
+                            }
+
+                            // Enforce policy changes only when version advances (avoids unnecessary netsh/hosts churn)
+                            string lastErr = null;
+                            bool policyChanged = version > 0 && version != appliedPolicyVersion;
+                            bool netOk = true;
+                            bool usbOk = true;
+                            bool sitesOk = true;
+
+                            if (policyChanged)
+                            {
+                                string e1, e2, e3;
+                                netOk = ClassroomPolicyEnforcer.ApplyInternetPolicy(netBlocked, out e1);
+                                usbOk = ClassroomPolicyEnforcer.ApplyUsbPolicy(usbBlocked, out e2);
+                                sitesOk = ClassroomPolicyEnforcer.ApplyWebsitePolicy(sitesCsv, out e3);
+
+                                if (!netOk) lastErr = "Internet: " + e1;
+                                if (!usbOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "USB: " + e2;
+                                if (!sitesOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "Websites: " + e3;
+
+                                if (netOk && usbOk && sitesOk)
+                                {
+                                    appliedPolicyVersion = version;
+                                    Log("Applied classroom policy v" + version + " (lock=" + locked + ", netBlocked=" + netBlocked + ", usbBlocked=" + usbBlocked + ").");
+                                }
+                            }
+
+                            // Always actively monitor blocked apps every cycle
+                            int killed = ClassroomPolicyEnforcer.EnforceBlockedApps(activeBlockedAppsCsv);
+                            if (killed > 0) Log("Closed " + killed + " blocked application process(es).");
+
+                            // Execute pending one-time power command (restart / shutdown with 30s student warning)
+                            string cmdId = st.Data.ContainsKey("pendingCommandId") ? st.Data["pendingCommandId"] : "";
+                            string cmdAction = st.Data.ContainsKey("pendingCommandAction") ? st.Data["pendingCommandAction"] : "";
+                            string cmdReason = st.Data.ContainsKey("pendingCommandReason") ? st.Data["pendingCommandReason"] : "";
+                            bool cmdOk = false;
+                            string cmdMsg = "";
+                            if (!string.IsNullOrEmpty(cmdId) && !string.IsNullOrEmpty(cmdAction))
+                            {
+                                cmdOk = ClassroomPolicyEnforcer.ExecutePowerCommand(cmdAction, cmdReason, out cmdMsg);
+                                Log("Power command " + cmdId + " (" + cmdAction + "): ok=" + cmdOk + " - " + cmdMsg);
+                            }
+
+                            if (policyChanged || !string.IsNullOrEmpty(cmdId))
+                            {
+                                ApiClient.AckClassroomState(
+                                    cfg,
+                                    appliedPolicyVersion,
+                                    true,
+                                    netOk,
+                                    usbOk,
+                                    true,
+                                    sitesOk,
+                                    lastErr,
+                                    cmdId,
+                                    cmdOk,
+                                    cmdMsg);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("Classroom policy loop warning: " + ex.Message);
+                }
+
+                SleepInterruptible(5);
+            }
+        }
+
+        private void RunScreenPipeServer()
+        {
+            while (!stopping)
+            {
+                NamedPipeServerStream pipe = null;
+                try
+                {
+                    PipeSecurity pipeSec = new PipeSecurity();
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+
+                    pipe = new NamedPipeServerStream(
+                        ScreenPipeName,
+                        PipeDirection.InOut,
+                        2,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.None,
+                        64 * 1024,
+                        4096,
+                        pipeSec);
+
+                    pipe.WaitForConnection();
+
+                    using (StreamReader reader = new StreamReader(pipe, Encoding.UTF8, false, 65536, true))
+                    {
+                        string line = reader.ReadLine();
+                        bool curLocked;
+                        string curLockMsg;
+                        lock (classroomLock)
+                        {
+                            curLocked = screenLocked;
+                            curLockMsg = lockMessage;
+                        }
+                        string reply = "{\"mode\":\"idle\",\"intervalMs\":3000,\"maxWidth\":480,\"quality\":55"
+                            + ",\"screenLocked\":" + (curLocked ? "\"true\"" : "\"false\"")
+                            + ",\"lockMessage\":" + JsonUtil.Escape(curLockMsg) + "}";
+
+                        if (!string.IsNullOrEmpty(line))
+                        {
+                            ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
+                            if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                            {
+                                ApiResponse resp = ApiClient.SendScreenFrame(cfg, line);
+                                if (resp.Ok && resp.Data != null)
+                                {
+                                    string mode = resp.Data.ContainsKey("mode") ? resp.Data["mode"] : "idle";
+                                    string intMs = resp.Data.ContainsKey("intervalMs") ? resp.Data["intervalMs"] : "3000";
+                                    string maxW = resp.Data.ContainsKey("maxWidth") ? resp.Data["maxWidth"] : "480";
+                                    string qual = resp.Data.ContainsKey("quality") ? resp.Data["quality"] : "55";
+                                    string rLocked = resp.Data.ContainsKey("screenLocked") ? resp.Data["screenLocked"] : (curLocked ? "true" : "false");
+                                    string rMsg = resp.Data.ContainsKey("lockMessage") ? resp.Data["lockMessage"] : curLockMsg;
+                                    lock (classroomLock)
+                                    {
+                                        screenLocked = string.Equals(rLocked, "true", StringComparison.OrdinalIgnoreCase);
+                                        if (!string.IsNullOrEmpty(rMsg)) lockMessage = rMsg;
+                                    }
+                                    reply = "{\"mode\":" + JsonUtil.Escape(mode)
+                                        + ",\"intervalMs\":" + intMs
+                                        + ",\"maxWidth\":" + maxW
+                                        + ",\"quality\":" + qual
+                                        + ",\"screenLocked\":" + JsonUtil.Escape(rLocked)
+                                        + ",\"lockMessage\":" + JsonUtil.Escape(rMsg) + "}";
+                                }
+                            }
+                        }
+
+                        byte[] outBytes = Encoding.UTF8.GetBytes(reply + "\n");
+                        pipe.Write(outBytes, 0, outBytes.Length);
+                        pipe.Flush();
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(250);
+                }
+                finally
+                {
+                    if (pipe != null)
+                    {
+                        try { pipe.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        private void RunPipeServer()
+        {
+            while (!stopping)
+            {
+                NamedPipeServerStream pipe = null;
+                try
+                {
+                    PipeSecurity pipeSec = new PipeSecurity();
+                    // Allow interactive Users read-only IPC status query; SYSTEM & Admins full control
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                        PipeAccessRights.FullControl, AccessControlType.Allow));
+                    pipeSec.AddAccessRule(new PipeAccessRule(
+                        new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                        PipeAccessRights.ReadWrite, AccessControlType.Allow));
+
+                    pipe = new NamedPipeServerStream(
+                        PipeName,
+                        PipeDirection.InOut,
+                        4,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.None,
+                        1024,
+                        4096,
+                        pipeSec);
+
+                    pipe.WaitForConnection();
+                    byte[] payload = Encoding.UTF8.GetBytes(GetStatusJson() + "\n");
+                    pipe.Write(payload, 0, payload.Length);
+                    pipe.Flush();
+                }
+                catch
+                {
+                    Thread.Sleep(250);
+                }
+                finally
+                {
+                    if (pipe != null)
+                    {
+                        try { pipe.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        private void SleepInterruptible(int seconds)
+        {
+            int elapsed = 0;
+            while (!stopping && elapsed < seconds * 1000)
+            {
+                Thread.Sleep(250);
+                elapsed += 250;
+            }
+        }
+
+        private void Log(string message)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(logPath)) return;
+                string dir = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine, Encoding.UTF8);
+            }
+            catch
+            {
+                // Non-fatal
+            }
+        }
+    }
+}
