@@ -619,10 +619,13 @@ namespace SMBM.LabClient
                                 string lockedVal;
                                 bool shouldLock = m.TryGetValue("screenLocked", out lockedVal) && string.Equals(lockedVal, "true", StringComparison.OrdinalIgnoreCase);
                                 string lMsg = m.ContainsKey("lockMessage") ? m["lockMessage"] : "Please pay attention to your teacher.";
-                                BeginInvoke(new Action(delegate
+                                if (IsHandleCreated && !IsDisposed)
                                 {
-                                    ApplyScreenLockUi(shouldLock, lMsg);
-                                }));
+                                    BeginInvoke(new Action(delegate
+                                    {
+                                        ApplyScreenLockUi(shouldLock, lMsg);
+                                    }));
+                                }
                             }
                         }
                     }

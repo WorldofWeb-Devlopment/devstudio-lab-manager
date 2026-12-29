@@ -1030,6 +1030,18 @@ export function createRbacHandler({
       const before = store.getUserPermissions(targetId, target.role);
       store.setUserPermissions(targetId, check.permissions, admin.fullName);
 
+      const labelMap = new Map(PERMISSION_CATALOG.map((p) => [p.key, p.label]));
+      const beforeSet = new Set(before);
+      const afterSet = new Set(check.permissions);
+      const added = check.permissions.filter((k) => !beforeSet.has(k));
+      const removed = before.filter((k) => !afterSet.has(k));
+      const addedLabels = added.map((k) => labelMap.get(k) ?? k);
+      const removedLabels = removed.map((k) => labelMap.get(k) ?? k);
+      const diffParts = [];
+      if (addedLabels.length > 0) diffParts.push(`Added: ${addedLabels.join(', ')}`);
+      if (removedLabels.length > 0) diffParts.push(`Removed: ${removedLabels.join(', ')}`);
+      const diffText = diffParts.length > 0 ? ` — ${diffParts.join(' · ')}` : ' — No changes';
+
       store.audit({
         actorUserId: admin.userId,
         actorName: admin.fullName,
@@ -1039,8 +1051,8 @@ export function createRbacHandler({
         targetId,
         ipAddress: cleanIp,
         outcome: 'success',
-        summary: `Updated permissions for Lab Admin "${target.username}" (${check.permissions.length} enabled).`,
-        metadata: { before, after: check.permissions },
+        summary: `Updated permissions for Lab Admin "${target.username}" (${check.permissions.length} enabled)${diffText}.`,
+        metadata: { before, after: check.permissions, added, removed },
       });
 
       const updated = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(targetId);

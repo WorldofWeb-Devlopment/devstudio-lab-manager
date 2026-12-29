@@ -45,6 +45,7 @@ namespace SMBM.LabClient
         private string lastJobResult = "None";
         private bool provisioningLive = false;
         private bool revoked = false;
+        private volatile bool isApproved = false;
         private int backoffSeconds = 5;
         private DateTime lastUpdateCheckUtc = DateTime.MinValue;
         private int updaterRunning = 0;
@@ -196,6 +197,7 @@ namespace SMBM.LabClient
                     if (status == "rejected" || status == "revoked")
                     {
                         revoked = true;
+                        isApproved = false;
                         cfg.Status = status;
                         ConfigStore.Save(cfg, configPath, dpapiScope);
                         Log("Server reported device status '" + status + "'. Halting connectivity.");
@@ -211,6 +213,7 @@ namespace SMBM.LabClient
                         if (hb.StatusCode == 403 || hb.StatusCode == 401)
                         {
                             revoked = true;
+                            isApproved = false;
                             cfg.Status = "revoked";
                             ConfigStore.Save(cfg, configPath, dpapiScope);
                             Log("Heartbeat rejected (" + hb.StatusCode + "). Treating as revoked.");
@@ -224,10 +227,23 @@ namespace SMBM.LabClient
                         continue;
                     }
 
-                    // Connected! Reset backoff
+                    // Connected! Reset backoff and persist "approved" status on disk so ALL worker threads unlock immediately!
                     backoffSeconds = 5;
                     revoked = false;
-                    cfg.Status = "approved";
+                    isApproved = true;
+                    if (!string.Equals(cfg.Status, "approved", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cfg.Status = "approved";
+                        try
+                        {
+                            ConfigStore.Save(cfg, configPath, dpapiScope);
+                            Log("Persisted enrollment status 'approved' to device-config.json.");
+                        }
+                        catch (Exception saveEx)
+                        {
+                            Log("Warning persisting approved status: " + saveEx.Message);
+                        }
+                    }
                     string intStr;
                     if (hb.Data.TryGetValue("heartbeatIntervalSeconds", out intStr))
                     {
@@ -514,7 +530,7 @@ namespace SMBM.LabClient
                 try
                 {
                     ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
-                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && (isApproved || cfg.Status == "approved"))
                     {
                         ApiResponse next = ApiClient.GetNextSharedFile(cfg);
                         if (next.Ok && next.Data != null)
@@ -658,7 +674,7 @@ namespace SMBM.LabClient
                             string cId = m.ContainsKey("collectRequestId") ? m["collectRequestId"] : "";
 
                             ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
-                            if (cfg == null || string.IsNullOrEmpty(cfg.DeviceToken) || revoked || cfg.Status != "approved")
+                            if (cfg == null || string.IsNullOrEmpty(cfg.DeviceToken) || revoked || (!isApproved && cfg.Status != "approved"))
                             {
                                 reply = "{\"ok\":\"false\",\"message\":\"This computer is not connected to the school server.\"}";
                             }
@@ -681,8 +697,9 @@ namespace SMBM.LabClient
                         pipe.Flush();
                     }
                 }
-                catch
+                catch (Exception spEx)
                 {
+                    Log("Screen pipe warning: " + spEx.Message);
                     Thread.Sleep(250);
                 }
                 finally
@@ -702,7 +719,7 @@ namespace SMBM.LabClient
                 try
                 {
                     ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
-                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                    if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && (isApproved || cfg.Status == "approved"))
                     {
                         ApiResponse st = ApiClient.GetClassroomState(cfg);
                         if (st.Ok && st.Data != null)
@@ -840,7 +857,7 @@ namespace SMBM.LabClient
                         if (!string.IsNullOrEmpty(line))
                         {
                             ClientConfig cfg = ConfigStore.Load(configPath, dpapiScope);
-                            if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && cfg.Status == "approved")
+                            if (cfg != null && !string.IsNullOrEmpty(cfg.DeviceToken) && !revoked && (isApproved || cfg.Status == "approved"))
                             {
                                 ApiResponse resp = ApiClient.SendScreenFrame(cfg, line);
                                 if (resp.Ok && resp.Data != null)
@@ -871,8 +888,9 @@ namespace SMBM.LabClient
                         pipe.Flush();
                     }
                 }
-                catch
+                catch (Exception spEx)
                 {
+                    Log("Screen pipe warning: " + spEx.Message);
                     Thread.Sleep(250);
                 }
                 finally
@@ -919,8 +937,9 @@ namespace SMBM.LabClient
                     pipe.Write(payload, 0, payload.Length);
                     pipe.Flush();
                 }
-                catch
+                catch (Exception spEx)
                 {
+                    Log("Screen pipe warning: " + spEx.Message);
                     Thread.Sleep(250);
                 }
                 finally

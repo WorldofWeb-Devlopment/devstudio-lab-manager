@@ -283,7 +283,55 @@ function LiveHistoryView() {
                         </td>
                         <td className="px-4 py-2.5 font-mono text-[11px]">{a.action}</td>
                         <td className="px-4 py-2.5 font-mono text-[11px]">{a.targetComputer ?? '—'}</td>
-                        <td className="px-4 py-2.5 text-[var(--text-secondary)] max-w-lg">{a.summary}</td>
+                        <td className="px-4 py-2.5 text-[var(--text-secondary)] max-w-lg">
+                          <div>{a.summary}</div>
+                          {a.action === 'PERMISSIONS_UPDATED' && a.metadata && (() => {
+                            const beforeList = Array.isArray(a.metadata.before) ? a.metadata.before.map(String) : [];
+                            const afterList = Array.isArray(a.metadata.after) ? a.metadata.after.map(String) : [];
+                            const beforeSet = new Set(beforeList);
+                            const afterSet = new Set(afterList);
+                            const added = afterList.filter((k) => !beforeSet.has(k));
+                            const removed = beforeList.filter((k) => !afterSet.has(k));
+                            const fmt = (k: string) => k.split('.')[1]?.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || k;
+                            if (added.length === 0 && removed.length === 0 && afterList.length === 0) return null;
+                            return (
+                              <div className="mt-1.5 space-y-1.5">
+                                {added.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {added.map((k) => (
+                                      <span key={`add-${k}`} className="inline-flex rounded-full bg-[#16a34a]/12 text-[#15803d] dark:text-[#4ade80] border border-[#16a34a]/25 px-2 py-0.5 text-[10px] font-medium">
+                                        + {fmt(k)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {removed.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {removed.map((k) => (
+                                      <span key={`rem-${k}`} className="inline-flex rounded-full bg-[#ef4444]/12 text-[#dc2626] dark:text-[#ff6961] border border-[#ef4444]/25 px-2 py-0.5 text-[10px] font-medium">
+                                        − {fmt(k)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {afterList.length > 0 && (
+                                  <details className="text-[10px] text-[var(--text-muted)]">
+                                    <summary className="cursor-pointer hover:text-[var(--accent)] font-medium">
+                                      View all {afterList.length} enabled permissions
+                                    </summary>
+                                    <div className="mt-1 flex flex-wrap gap-1">
+                                      {afterList.map((k) => (
+                                        <span key={`en-${k}`} className="inline-flex rounded-full bg-[var(--card-elevated)] border border-[var(--border)] px-2 py-0.5 text-[10px]">
+                                          {fmt(k)}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </details>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
                         <td className="px-4 py-2.5">
                           <Badge tone={a.outcome === 'success' ? 'online' : a.outcome === 'partial' ? 'warning' : 'danger'}>
                             {a.outcome}

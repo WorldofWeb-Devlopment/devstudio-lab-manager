@@ -271,7 +271,7 @@ test('RBAC: Lab Admin boundaries, session invalidation, audit protection, and ba
         username: 'lab1',
         password: 'LabPassword123!',
         confirmPassword: 'LabPassword123!',
-        permissions: ['computers.view', 'classroom.screen_monitoring'],
+        permissions: ['computers.view', 'classroom.unknown_permission'],
         reauthPassword: 'OwnerPassword2026!',
       },
     });
