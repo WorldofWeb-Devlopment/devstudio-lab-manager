@@ -22,7 +22,7 @@ import { Badge, Button, Card, Input } from '@/components/ui/primitives';
 import { FormErrorBanner } from '@/components/ui/FormFeedback';
 
 const APP_PRESETS = ['robloxplayerbeta.exe', 'discord.exe', 'telegram.exe', 'minecraft.exe', 'steam.exe', 'valorant.exe'];
-const WEBSITE_PRESETS = ['youtube.com', 'instagram.com', 'facebook.com', 'tiktok.com', 'reddit.com', 'x.com'];
+const WEBSITE_PRESETS = ['youtube.com', 'instagram.com', 'facebook.com', 'tiktok.com', 'snapchat.com', 'x.com', 'reddit.com', 'whatsapp.com', 'telegram.org', 'pinterest.com'];
 
 export function ClassroomControlsPage() {
   const { adminUser } = useLiveStore();
@@ -266,9 +266,37 @@ export function ClassroomControlsPage() {
           )}
 
           {canWebsites && (
-            <Button size="sm" variant="secondary" disabled={busy || computers.length === 0} onClick={() => openSitesModal()}>
-              <ShieldAlert className="h-3.5 w-3.5" /> Block Websites
-            </Button>
+            <>
+              <Button size="sm" variant="secondary" disabled={busy || computers.length === 0} onClick={() => openSitesModal()}>
+                <ShieldAlert className="h-3.5 w-3.5" /> Block Websites
+              </Button>
+              <Button
+                size="sm"
+                variant="warning"
+                disabled={busy || computers.length === 0}
+                onClick={() =>
+                  void runAction(async () => {
+                    const r = await liveApi.setClassroomSafeFilter({ computerIds: getTargetIds(), enabled: true });
+                    return `Enabled 18+ Safe Content Filter (Cloudflare Families + SafeSearch) on ${r.count} computer(s).`;
+                  })
+                }
+              >
+                <ShieldAlert className="h-3.5 w-3.5" /> 18+ Filter ON
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || computers.length === 0}
+                onClick={() =>
+                  void runAction(async () => {
+                    const r = await liveApi.setClassroomSafeFilter({ computerIds: getTargetIds(), enabled: false });
+                    return `Disabled 18+ Safe Content Filter (restored DHCP DNS) on ${r.count} computer(s).`;
+                  })
+                }
+              >
+                18+ Filter OFF
+              </Button>
+            </>
           )}
 
           {canPower && (
@@ -340,6 +368,7 @@ export function ClassroomControlsPage() {
                   <th className="px-3 py-2.5 text-left">USB Drives</th>
                   <th className="px-3 py-2.5 text-left">Blocked Apps</th>
                   <th className="px-3 py-2.5 text-left">Blocked Sites</th>
+                  <th className="px-3 py-2.5 text-left">18+ Filter</th>
                   <th className="px-3 py-2.5 text-left">Sync</th>
                 </tr>
               </thead>
@@ -392,6 +421,9 @@ export function ClassroomControlsPage() {
                         ) : (
                           <span>{pc.blockedWebsites.length}</span>
                         )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <Badge tone={pc.safeFilterEnabled ? 'online' : 'neutral'}>{pc.safeFilterEnabled ? 'ON' : 'OFF'}</Badge>
                       </td>
                       <td className="px-3 py-2.5">
                         {pc.lastError ? (
@@ -669,6 +701,13 @@ export function ClassroomControlsPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSitesList(Array.from(new Set([...sitesList, ...WEBSITE_PRESETS])))}
+                    className="rounded-full bg-[#ef4444]/12 border border-[#ef4444]/30 text-[#dc2626] px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    + Block All Social Media (YT, Insta, FB, Snap, X…)
+                  </button>
                   {WEBSITE_PRESETS.map((p) => (
                     <button
                       key={p}
@@ -693,7 +732,7 @@ export function ClassroomControlsPage() {
                     ))
                   )}
                 </div>
-                <p className="text-[11px] text-[var(--text-muted)]">Uses a reversible managed block in Windows hosts file & flushes DNS. School server IP is protected.</p>
+                <p className="text-[11px] text-[var(--text-muted)]">Blocks IPv4 + IPv6 + mobile/CDN domains (e.g., m.youtube.com, youtu.be, googlevideo.com) and disables Chrome/Edge Secure DNS bypass cleanly.</p>
                 <FormErrorBanner message={sitesError} />
               </div>
               <div className="px-5 py-3.5 border-t border-[var(--border)] bg-[var(--card-elevated)] flex justify-end gap-2">

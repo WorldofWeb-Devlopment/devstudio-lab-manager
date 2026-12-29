@@ -15,9 +15,9 @@ using SMBM.LabUpdater;
 [assembly: AssemblyTitle("SMBM Lab Manager Admin Server Updater")]
 [assembly: AssemblyProduct("SMBM Lab Manager Admin Server")]
 [assembly: AssemblyCompany("DNU SMBM National Public School")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
-[assembly: AssemblyInformationalVersion("1.4.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyFileVersion("1.4.1.0")]
+[assembly: AssemblyInformationalVersion("1.4.1")]
 
 namespace SMBM.LabAdminUpdater
 {

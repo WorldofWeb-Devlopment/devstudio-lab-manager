@@ -206,6 +206,7 @@ export function createClassroomControlHandler({
         lockMessage: p.lock_message || 'Please pay attention to your teacher.',
         internetBlocked: p.internet_blocked ? 'true' : 'false',
         usbBlocked: p.usb_blocked ? 'true' : 'false',
+        safeFilterEnabled: p.safe_filter_enabled ? 'true' : 'false',
         blockedAppsCsv: apps.join(','),
         blockedWebsitesCsv: sites.join(','),
         serverHostIp: String(config.primaryLanIp || config.host || ''),
@@ -306,6 +307,7 @@ export function createClassroomControlHandler({
             lockMessage: p?.lock_message || 'Please pay attention to your teacher.',
             internetBlocked: Boolean(p?.internet_blocked),
             usbBlocked: Boolean(p?.usb_blocked),
+            safeFilterEnabled: Boolean(p?.safe_filter_enabled),
             blockedApps: safeParseJsonArray(p?.blocked_apps_json),
             blockedWebsites: safeParseJsonArray(p?.blocked_websites_json),
             policyVersion: version,
@@ -528,6 +530,37 @@ export function createClassroomControlHandler({
         summary: `Updated blocked websites (${check.list.length}) on ${targets.length} computer(s).`,
       });
       return sendJson(res, 200, { ok: true, count: targets.length, blockedWebsites: check.list });
+    }
+
+    if (method === 'POST' && pathname === '/api/classroom/safe-filter') {
+      const admin = requirePermission(req, res, 'classroom.website_restrict');
+      if (!admin) return true;
+      const body = await readJsonBody(req);
+      const enabled = Boolean(body.enabled);
+      const targets = resolveTargetComputerIds(body.computerIds);
+      if (targets.length === 0) return sendJson(res, 400, { error: 'No enrolled computers found for this action.' });
+
+      const nowIso = new Date().toISOString();
+      for (const pc of targets) {
+        getOrCreatePolicyRow(pc.id);
+        db.prepare(
+          `UPDATE classroom_policies
+           SET safe_filter_enabled = ?, policy_version = policy_version + 1, updated_by = ?, updated_at = ?
+           WHERE computer_id = ?`,
+        ).run(enabled ? 1 : 0, admin.fullName, nowIso, pc.id);
+      }
+
+      store.audit({
+        actorUserId: admin.userId,
+        actorName: admin.fullName,
+        actorRole: admin.role,
+        action: 'CLASSROOM_SAFE_FILTER_POLICY',
+        targetComputer: targets.length === 1 ? targets[0].hostname : `${targets.length} computers`,
+        ipAddress: cleanIp,
+        outcome: 'success',
+        summary: `${enabled ? 'Enabled 18+ Safe Content Filter (Cloudflare Families DNS + SafeSearch)' : 'Disabled 18+ Safe Content Filter (restored DHCP DNS)'} on ${targets.length} computer(s).`,
+      });
+      return sendJson(res, 200, { ok: true, count: targets.length, enabled });
     }
 
     return false;

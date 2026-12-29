@@ -65,7 +65,7 @@ test('v1.4.0 File & Folder Share + Zero-Password Student Work Collection', async
     // 1. Health version === 1.4.0
     const h = await httpsReq(`${baseUrl}/api/health`);
     assert.equal(h.status, 200);
-    assert.equal(h.json.version, '1.4.0');
+    assert.equal(h.json.version, '1.4.1');
 
     // 2. Setup Super Admin & enroll one simulated student PC
     const setup = await httpsReq(`${baseUrl}/api/auth/setup`, {

@@ -1,6 +1,6 @@
 import type { PermissionMeta, RoleKey } from './types';
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 export const DEFAULT_STUDENT_COUNT = 31;
 
 export const CLASS_OPTIONS = ['6', '7', '8', '9', '10', '11', '12'] as const;

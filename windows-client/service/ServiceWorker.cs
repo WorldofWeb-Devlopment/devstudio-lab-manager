@@ -732,6 +732,7 @@ namespace SMBM.LabClient
                             string lMsg = st.Data.ContainsKey("lockMessage") ? st.Data["lockMessage"] : "Please pay attention to your teacher.";
                             bool netBlocked = st.Data.ContainsKey("internetBlocked") && string.Equals(st.Data["internetBlocked"], "true", StringComparison.OrdinalIgnoreCase);
                             bool usbBlocked = st.Data.ContainsKey("usbBlocked") && string.Equals(st.Data["usbBlocked"], "true", StringComparison.OrdinalIgnoreCase);
+                            bool safeFilter = st.Data.ContainsKey("safeFilterEnabled") && string.Equals(st.Data["safeFilterEnabled"], "true", StringComparison.OrdinalIgnoreCase);
                             string appsCsv = st.Data.ContainsKey("blockedAppsCsv") ? st.Data["blockedAppsCsv"] : "";
                             string sitesCsv = st.Data.ContainsKey("blockedWebsitesCsv") ? st.Data["blockedWebsitesCsv"] : "";
 
@@ -748,22 +749,25 @@ namespace SMBM.LabClient
                             bool netOk = true;
                             bool usbOk = true;
                             bool sitesOk = true;
+                            bool safeOk = true;
 
                             if (policyChanged)
                             {
-                                string e1, e2, e3;
+                                string e1, e2, e3, e4;
                                 netOk = ClassroomPolicyEnforcer.ApplyInternetPolicy(netBlocked, out e1);
                                 usbOk = ClassroomPolicyEnforcer.ApplyUsbPolicy(usbBlocked, out e2);
-                                sitesOk = ClassroomPolicyEnforcer.ApplyWebsitePolicy(sitesCsv, out e3);
+                                sitesOk = ClassroomPolicyEnforcer.ApplyWebsitePolicy(sitesCsv, safeFilter, out e3);
+                                safeOk = ClassroomPolicyEnforcer.ApplySafeContentFilter(safeFilter, !string.IsNullOrEmpty(sitesCsv), out e4);
 
                                 if (!netOk) lastErr = "Internet: " + e1;
                                 if (!usbOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "USB: " + e2;
                                 if (!sitesOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "Websites: " + e3;
+                                if (!safeOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "SafeFilter: " + e4;
 
-                                if (netOk && usbOk && sitesOk)
+                                if (netOk && usbOk && sitesOk && safeOk)
                                 {
                                     appliedPolicyVersion = version;
-                                    Log("Applied classroom policy v" + version + " (lock=" + locked + ", netBlocked=" + netBlocked + ", usbBlocked=" + usbBlocked + ").");
+                                    Log("Applied classroom policy v" + version + " (lock=" + locked + ", netBlocked=" + netBlocked + ", usbBlocked=" + usbBlocked + ", safeFilter=" + safeFilter + ").");
                                 }
                             }
 

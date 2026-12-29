@@ -56,7 +56,7 @@ test('v1.3.0 Classroom Controls: RBAC, Lock/Unlock, Power, Internet, USB, Apps, 
     // 1. Health version === 1.3.0
     const health = await httpsReq(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, '1.4.0');
+    assert.equal(health.json.version, '1.4.1');
 
     // 2. Super Admin setup
     const setup = await httpsReq(`${baseUrl}/api/auth/setup`, {
@@ -206,6 +206,20 @@ test('v1.3.0 Classroom Controls: RBAC, Lock/Unlock, Power, Internet, USB, Apps, 
     assert.equal(goodSite.status, 200);
     assert.deepEqual(goodSite.json.blockedWebsites, ['youtube.com', 'instagram.com']);
 
+    // Safe Content Filter (18+ block + forced SafeSearch) RBAC & toggle
+    const deniedSafe = await httpsReq(`${baseUrl}/api/classroom/safe-filter`, {
+      method: 'POST',
+      token: labToken,
+      body: { computerIds: [pcId], enabled: true },
+    });
+    assert.equal(deniedSafe.status, 403);
+    const okSafe = await httpsReq(`${baseUrl}/api/classroom/safe-filter`, {
+      method: 'POST',
+      token: superToken,
+      body: { computerIds: [pcId], enabled: true },
+    });
+    assert.equal(okSafe.status, 200);
+
     // Power requires confirmAction
     const badPower = await httpsReq(`${baseUrl}/api/classroom/power`, {
       method: 'POST',
@@ -230,6 +244,7 @@ test('v1.3.0 Classroom Controls: RBAC, Lock/Unlock, Power, Internet, USB, Apps, 
     assert.equal(state.json.usbBlocked, 'true');
     assert.equal(state.json.blockedAppsCsv, 'robloxplayerbeta.exe,discord.exe');
     assert.equal(state.json.blockedWebsitesCsv, 'youtube.com,instagram.com');
+    assert.equal(state.json.safeFilterEnabled, 'true');
     assert.equal(state.json.pendingCommandAction, 'restart');
     assert.ok(state.json.pendingCommandId);
 

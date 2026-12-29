@@ -81,7 +81,7 @@ test('v1.2.0 School Logo, Screen Monitoring, and 3rd-Party Software Deployment',
     // 1. Version check + School Logo served cleanly over HTTPS
     const health = await httpsReq(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, '1.4.0');
+    assert.equal(health.json.version, '1.4.1');
 
     const logoResp = await httpsReq(`${baseUrl}/school-logo.png`);
     assert.equal(logoResp.status, 200);
