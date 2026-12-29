@@ -265,39 +265,50 @@ export function ClassroomControlsPage() {
             </Button>
           )}
 
-          {canWebsites && (
-            <>
-              <Button size="sm" variant="secondary" disabled={busy || computers.length === 0} onClick={() => openSitesModal()}>
-                <ShieldAlert className="h-3.5 w-3.5" /> Block Websites
-              </Button>
-              <Button
-                size="sm"
-                variant="warning"
-                disabled={busy || computers.length === 0}
-                onClick={() =>
-                  void runAction(async () => {
-                    const r = await liveApi.setClassroomSafeFilter({ computerIds: getTargetIds(), enabled: true });
-                    return `Enabled 18+ Safe Content Filter (Cloudflare Families + SafeSearch) on ${r.count} computer(s).`;
-                  })
-                }
-              >
-                <ShieldAlert className="h-3.5 w-3.5" /> 18+ Filter ON
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || computers.length === 0}
-                onClick={() =>
-                  void runAction(async () => {
-                    const r = await liveApi.setClassroomSafeFilter({ computerIds: getTargetIds(), enabled: false });
-                    return `Disabled 18+ Safe Content Filter (restored DHCP DNS) on ${r.count} computer(s).`;
-                  })
-                }
-              >
-                18+ Filter OFF
-              </Button>
-            </>
-          )}
+          {canWebsites && (() => {
+            const targetRows = selectedIds.length > 0
+              ? computers.filter((c) => selectedIds.includes(c.id))
+              : computers;
+            const filterOn = targetRows.length > 0 && targetRows.every((c) => c.safeFilterEnabled);
+            return (
+              <>
+                <Button size="sm" variant="secondary" disabled={busy || computers.length === 0} onClick={() => openSitesModal()}>
+                  <ShieldAlert className="h-3.5 w-3.5" /> Block Websites
+                </Button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={filterOn}
+                  disabled={busy || computers.length === 0}
+                  onClick={() =>
+                    void runAction(async () => {
+                      const next = !filterOn;
+                      const r = await liveApi.setClassroomSafeFilter({ computerIds: getTargetIds(), enabled: next });
+                      return next
+                        ? `Safe Web Filter enabled on ${r.count} computer(s).`
+                        : `Safe Web Filter turned off on ${r.count} computer(s).`;
+                    })
+                  }
+                  className="inline-flex items-center gap-2.5 h-8 px-3 rounded-[10px] border border-[var(--border)] bg-[var(--card-elevated)] hover:border-[var(--border-strong)] transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none"
+                  title="Automatically filters unsafe/adult websites and enforces SafeSearch"
+                >
+                  <ShieldAlert className={`h-3.5 w-3.5 ${filterOn ? 'text-[#16a34a]' : 'text-[var(--text-muted)]'}`} />
+                  <span className="text-xs font-medium text-[var(--text-primary)]">Safe Web Filter</span>
+                  <span
+                    className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+                      filterOn ? 'bg-[#16a34a]' : 'bg-[#cbd5e1] dark:bg-[#475569]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        filterOn ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </>
+            );
+          })()}
 
           {canPower && (
             <>
@@ -345,7 +356,7 @@ export function ClassroomControlsPage() {
             <Sliders className="h-8 w-8 mx-auto text-[var(--text-muted)]" />
             <div className="text-sm font-medium">No enrolled student computers yet</div>
             <p className="text-xs text-[var(--text-muted)]">
-              Enrolled Windows 10 / 11 computers running SMBM Lab Client v1.3.0 appear here automatically.
+              Enrolled Windows 10 / 11 computers running SMBM Lab Client v1.4.1 appear here automatically.
             </p>
           </div>
         ) : (
@@ -368,7 +379,7 @@ export function ClassroomControlsPage() {
                   <th className="px-3 py-2.5 text-left">USB Drives</th>
                   <th className="px-3 py-2.5 text-left">Blocked Apps</th>
                   <th className="px-3 py-2.5 text-left">Blocked Sites</th>
-                  <th className="px-3 py-2.5 text-left">18+ Filter</th>
+                  <th className="px-3 py-2.5 text-left">Safe Web</th>
                   <th className="px-3 py-2.5 text-left">Sync</th>
                 </tr>
               </thead>
