@@ -30,6 +30,7 @@ export function App() {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<Navigate to="/computers" replace />} />
+            <Route path="login" element={<Navigate to="/computers" replace />} />
             <Route path="computers" element={<ComputersPage />} />
             <Route path="students" element={<StudentsPage />} />
             <Route path="permissions" element={<PermissionsPage />} />

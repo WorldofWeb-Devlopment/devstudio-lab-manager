@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Monitor,
@@ -58,6 +58,7 @@ const SUPER_ADMIN_NAV_ITEMS: NavItem[] = [
 
 export function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const {
     theme,
     toggleTheme,
@@ -153,6 +154,15 @@ export function AppShell() {
       migrationRequired ||
       Boolean(pendingRecoveryCodes && pendingRecoveryCodes.length > 0) ||
       serverStatus === 'offline');
+
+  // Keep the browser address bar clean: show /login when logged out, redirect away once authenticated
+  useEffect(() => {
+    if (showLoginGate && location.pathname !== '/login') {
+      navigate('/login', { replace: true });
+    } else if (!showLoginGate && location.pathname === '/login') {
+      navigate('/computers', { replace: true });
+    }
+  }, [showLoginGate, location.pathname, navigate]);
 
   if (showLoginGate) {
     return <LoginPage />;
