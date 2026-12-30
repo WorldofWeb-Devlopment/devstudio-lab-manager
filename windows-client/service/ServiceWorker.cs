@@ -55,6 +55,9 @@ namespace SMBM.LabClient
         private readonly object classroomLock = new object();
         private bool screenLocked = false;
         private string lockMessage = "Please pay attention to your teacher.";
+        private bool wallpaperLocked = true;
+        private string activeWallpaperPath = "";
+        private DateTime lastWallpaperEnforceUtc = DateTime.MinValue;
         private int appliedPolicyVersion = 0;
         private string activeBlockedAppsCsv = "";
 
@@ -733,42 +736,98 @@ namespace SMBM.LabClient
                             bool netBlocked = st.Data.ContainsKey("internetBlocked") && string.Equals(st.Data["internetBlocked"], "true", StringComparison.OrdinalIgnoreCase);
                             bool usbBlocked = st.Data.ContainsKey("usbBlocked") && string.Equals(st.Data["usbBlocked"], "true", StringComparison.OrdinalIgnoreCase);
                             bool safeFilter = st.Data.ContainsKey("safeFilterEnabled") && string.Equals(st.Data["safeFilterEnabled"], "true", StringComparison.OrdinalIgnoreCase);
+                            bool wpLocked = !st.Data.ContainsKey("wallpaperLocked") || !string.Equals(st.Data["wallpaperLocked"], "false", StringComparison.OrdinalIgnoreCase);
+                            string wpSha = st.Data.ContainsKey("wallpaperSha256") ? st.Data["wallpaperSha256"].Trim().ToUpperInvariant() : "";
                             string appsCsv = st.Data.ContainsKey("blockedAppsCsv") ? st.Data["blockedAppsCsv"] : "";
                             string sitesCsv = st.Data.ContainsKey("blockedWebsitesCsv") ? st.Data["blockedWebsitesCsv"] : "";
+
+                            string localWpPath = ClassroomPolicyEnforcer.ResolvePublicWallpaperPath();
+                            bool wpDownloaded = false;
+                            if (wpLocked && !string.IsNullOrEmpty(wpSha))
+                            {
+                                string currentSha = ClassroomPolicyEnforcer.ComputeFileSha256(localWpPath);
+                                if (!string.Equals(currentSha, wpSha, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    string tmpWp = localWpPath + ".tmp";
+                                    string dlErr;
+                                    string dir = Path.GetDirectoryName(localWpPath);
+                                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                                    if (ApiClient.DownloadPinnedFile(cfg, "/api/client/classroom/wallpaper", tmpWp, out dlErr))
+                                    {
+                                        try
+                                        {
+                                            if (string.Equals(ClassroomPolicyEnforcer.ComputeFileSha256(tmpWp), wpSha, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                if (File.Exists(localWpPath)) File.Delete(localWpPath);
+                                                File.Move(tmpWp, localWpPath);
+                                                wpDownloaded = true;
+                                                Log("Downloaded official school building wallpaper (" + wpSha.Substring(0, 8) + "...).");
+                                            }
+                                            else
+                                            {
+                                                File.Delete(tmpWp);
+                                                Log("School wallpaper SHA-256 mismatch; discarded download.");
+                                            }
+                                        }
+                                        catch (Exception mvEx)
+                                        {
+                                            try { if (File.Exists(tmpWp)) File.Delete(tmpWp); } catch { }
+                                            Log("Failed to save school wallpaper: " + mvEx.Message);
+                                        }
+                                    }
+                                    else if (!File.Exists(localWpPath))
+                                    {
+                                        Log("Could not download school wallpaper: " + dlErr);
+                                    }
+                                }
+                            }
 
                             lock (classroomLock)
                             {
                                 screenLocked = locked;
                                 lockMessage = string.IsNullOrEmpty(lMsg) ? "Please pay attention to your teacher." : lMsg;
+                                wallpaperLocked = wpLocked;
+                                activeWallpaperPath = File.Exists(localWpPath) ? localWpPath : "";
                                 activeBlockedAppsCsv = appsCsv;
                             }
 
                             // Enforce policy changes only when version advances (avoids unnecessary netsh/hosts churn)
                             string lastErr = null;
                             bool policyChanged = version > 0 && version != appliedPolicyVersion;
+                            bool periodicWpCheck = wpLocked && (DateTime.UtcNow - lastWallpaperEnforceUtc).TotalSeconds >= 60;
                             bool netOk = true;
                             bool usbOk = true;
                             bool sitesOk = true;
                             bool safeOk = true;
+                            bool wpOk = true;
 
                             if (policyChanged)
                             {
-                                string e1, e2, e3, e4;
+                                string e1, e2, e3, e4, e5;
                                 netOk = ClassroomPolicyEnforcer.ApplyInternetPolicy(netBlocked, out e1);
                                 usbOk = ClassroomPolicyEnforcer.ApplyUsbPolicy(usbBlocked, out e2);
                                 sitesOk = ClassroomPolicyEnforcer.ApplyWebsitePolicy(sitesCsv, safeFilter, out e3);
                                 safeOk = ClassroomPolicyEnforcer.ApplySafeContentFilter(safeFilter, !string.IsNullOrEmpty(sitesCsv), out e4);
+                                wpOk = ClassroomPolicyEnforcer.ApplyWallpaperPolicy(wpLocked, localWpPath, out e5);
+                                lastWallpaperEnforceUtc = DateTime.UtcNow;
 
                                 if (!netOk) lastErr = "Internet: " + e1;
                                 if (!usbOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "USB: " + e2;
                                 if (!sitesOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "Websites: " + e3;
                                 if (!safeOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "SafeFilter: " + e4;
+                                if (!wpOk) lastErr = (lastErr == null ? "" : lastErr + "; ") + "Wallpaper: " + e5;
 
-                                if (netOk && usbOk && sitesOk && safeOk)
+                                if (netOk && usbOk && sitesOk && safeOk && wpOk)
                                 {
                                     appliedPolicyVersion = version;
-                                    Log("Applied classroom policy v" + version + " (lock=" + locked + ", netBlocked=" + netBlocked + ", usbBlocked=" + usbBlocked + ", safeFilter=" + safeFilter + ").");
+                                    Log("Applied classroom policy v" + version + " (lock=" + locked + ", netBlocked=" + netBlocked + ", usbBlocked=" + usbBlocked + ", safeFilter=" + safeFilter + ", wpLocked=" + wpLocked + ").");
                                 }
+                            }
+                            else if (wpDownloaded || periodicWpCheck)
+                            {
+                                string wpErr;
+                                ClassroomPolicyEnforcer.ApplyWallpaperPolicy(wpLocked, localWpPath, out wpErr);
+                                lastWallpaperEnforceUtc = DateTime.UtcNow;
                             }
 
                             // Always actively monitor blocked apps every cycle
@@ -872,17 +931,23 @@ namespace SMBM.LabClient
                                     string qual = resp.Data.ContainsKey("quality") ? resp.Data["quality"] : "55";
                                     string rLocked = resp.Data.ContainsKey("screenLocked") ? resp.Data["screenLocked"] : (curLocked ? "true" : "false");
                                     string rMsg = resp.Data.ContainsKey("lockMessage") ? resp.Data["lockMessage"] : curLockMsg;
+                                    bool curWpLocked;
+                                    string curWpPath;
                                     lock (classroomLock)
                                     {
                                         screenLocked = string.Equals(rLocked, "true", StringComparison.OrdinalIgnoreCase);
                                         if (!string.IsNullOrEmpty(rMsg)) lockMessage = rMsg;
+                                        curWpLocked = wallpaperLocked;
+                                        curWpPath = activeWallpaperPath;
                                     }
                                     reply = "{\"mode\":" + JsonUtil.Escape(mode)
                                         + ",\"intervalMs\":" + intMs
                                         + ",\"maxWidth\":" + maxW
                                         + ",\"quality\":" + qual
                                         + ",\"screenLocked\":" + JsonUtil.Escape(rLocked)
-                                        + ",\"lockMessage\":" + JsonUtil.Escape(rMsg) + "}";
+                                        + ",\"lockMessage\":" + JsonUtil.Escape(rMsg)
+                                        + ",\"wallpaperLocked\":" + JsonUtil.Escape(curWpLocked ? "true" : "false")
+                                        + ",\"wallpaperPath\":" + JsonUtil.Escape(curWpPath ?? "") + "}";
                                 }
                             }
                         }

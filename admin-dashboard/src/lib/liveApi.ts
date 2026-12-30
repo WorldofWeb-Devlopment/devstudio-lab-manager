@@ -1225,6 +1225,8 @@ export const liveApi = {
     request<{ ok: boolean; count: number; blockedWebsites: string[] }>('/api/classroom/websites', { method: 'POST', body }),
   setClassroomSafeFilter: (body: { computerIds?: string[]; enabled: boolean }) =>
     request<{ ok: boolean; count: number; enabled: boolean }>('/api/classroom/safe-filter', { method: 'POST', body }),
+  setClassroomWallpaperLock: (body: { computerIds?: string[]; locked: boolean }) =>
+    request<{ ok: boolean; count: number; locked: boolean }>('/api/classroom/wallpaper-lock', { method: 'POST', body }),
 
   // File & Folder Share + Student Work Collection v1.4.0
   filesOverview: (params?: { date?: string; classSection?: string; q?: string }) => {
@@ -1478,6 +1480,7 @@ export interface ClassroomComputerRow {
   internetBlocked: boolean;
   usbBlocked: boolean;
   safeFilterEnabled: boolean;
+  wallpaperLocked: boolean;
   blockedApps: string[];
   blockedWebsites: string[];
   policyVersion: number;

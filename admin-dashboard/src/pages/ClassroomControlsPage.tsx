@@ -270,6 +270,7 @@ export function ClassroomControlsPage() {
               ? computers.filter((c) => selectedIds.includes(c.id))
               : computers;
             const filterOn = targetRows.length > 0 && targetRows.every((c) => c.safeFilterEnabled);
+            const wpLocked = targetRows.length > 0 && targetRows.every((c) => c.wallpaperLocked);
             return (
               <>
                 <Button size="sm" variant="secondary" disabled={busy || computers.length === 0} onClick={() => openSitesModal()}>
@@ -302,6 +303,41 @@ export function ClassroomControlsPage() {
                     <span
                       className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
                         filterOn ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={wpLocked}
+                  disabled={busy || computers.length === 0}
+                  onClick={() =>
+                    void runAction(async () => {
+                      const next = !wpLocked;
+                      const r = await liveApi.setClassroomWallpaperLock({ computerIds: getTargetIds(), locked: next });
+                      return next
+                        ? `School wallpaper locked on ${r.count} computer(s).`
+                        : `Wallpaper unlocked on ${r.count} computer(s).`;
+                    })
+                  }
+                  className="inline-flex items-center gap-2 h-8 px-2.5 rounded-[10px] border border-[var(--border)] bg-[var(--card-elevated)] hover:border-[var(--border-strong)] transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none select-none"
+                  title="Sets the official school building photo as desktop wallpaper and prevents students from changing it"
+                >
+                  <img
+                    src="/school-wallpaper.jpg"
+                    alt="School wallpaper"
+                    className="h-4.5 w-7 rounded-[4px] object-cover border border-[var(--border)]"
+                  />
+                  <span className="text-xs font-medium text-[var(--text-primary)]">Lock Wallpaper</span>
+                  <span
+                    className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+                      wpLocked ? 'bg-[#16a34a]' : 'bg-[#cbd5e1] dark:bg-[#475569]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        wpLocked ? 'translate-x-4' : 'translate-x-0.5'
                       }`}
                     />
                   </span>

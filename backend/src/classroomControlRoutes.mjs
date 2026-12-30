@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { sha256Hex } from './security.mjs';
 
 const COMMAND_TTL_MS = 5 * 60_000; // 5 minutes — stale restart/shutdown commands never execute unexpectedly
@@ -166,6 +168,34 @@ export function createClassroomControlHandler({
       .all();
   }
 
+  let wallpaperCache = { path: null, mtimeMs: -1, sizeBytes: 0, sha256: '' };
+
+  function resolveWallpaperInfo() {
+    const candidates = [
+      path.join(config.staticDistDir || '', 'school-wallpaper.jpg'),
+      path.join(path.dirname(config.staticDistDir || ''), 'public', 'school-wallpaper.jpg'),
+      path.join(path.dirname(path.dirname(config.staticDistDir || '')), 'installers', 'assets', 'school-wallpaper.jpg'),
+    ];
+    const found = candidates.find((p) => p && fs.existsSync(p));
+    if (!found) return null;
+    try {
+      const stat = fs.statSync(found);
+      if (wallpaperCache.path === found && wallpaperCache.mtimeMs === stat.mtimeMs && wallpaperCache.sizeBytes === stat.size) {
+        return wallpaperCache;
+      }
+      const buf = fs.readFileSync(found);
+      wallpaperCache = {
+        path: found,
+        mtimeMs: stat.mtimeMs,
+        sizeBytes: stat.size,
+        sha256: crypto.createHash('sha256').update(buf).digest('hex').toUpperCase(),
+      };
+      return wallpaperCache;
+    } catch {
+      return null;
+    }
+  }
+
   function getLockStateForComputer(computerId) {
     const row = db.prepare('SELECT screen_locked, lock_message FROM classroom_policies WHERE computer_id = ?').get(computerId);
     return {
@@ -200,6 +230,7 @@ export function createClassroomControlHandler({
         );
       }
 
+      const wpInfo = resolveWallpaperInfo();
       return sendJson(res, 200, {
         policyVersion: String(p.policy_version),
         screenLocked: p.screen_locked ? 'true' : 'false',
@@ -207,6 +238,8 @@ export function createClassroomControlHandler({
         internetBlocked: p.internet_blocked ? 'true' : 'false',
         usbBlocked: p.usb_blocked ? 'true' : 'false',
         safeFilterEnabled: p.safe_filter_enabled ? 'true' : 'false',
+        wallpaperLocked: p.wallpaper_locked === 0 ? 'false' : 'true',
+        wallpaperSha256: wpInfo ? wpInfo.sha256 : '',
         blockedAppsCsv: apps.join(','),
         blockedWebsitesCsv: sites.join(','),
         serverHostIp: String(config.primaryLanIp || config.host || ''),
@@ -214,6 +247,21 @@ export function createClassroomControlHandler({
         pendingCommandAction: cmd ? cmd.action : '',
         pendingCommandReason: cmd ? (cmd.reason || '') : '',
       });
+    }
+
+    if (method === 'GET' && pathname === '/api/client/classroom/wallpaper') {
+      const pc = resolveApprovedDevice(req, res);
+      if (!pc) return true;
+      const wpInfo = resolveWallpaperInfo();
+      if (!wpInfo) return sendJson(res, 404, { error: 'School wallpaper image not found on server.' });
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': wpInfo.sizeBytes,
+        'X-Wallpaper-SHA256': wpInfo.sha256,
+        'Cache-Control': 'private, max-age=300',
+      });
+      fs.createReadStream(wpInfo.path).pipe(res);
+      return true;
     }
 
     if (method === 'POST' && pathname === '/api/client/classroom/ack') {
@@ -308,6 +356,7 @@ export function createClassroomControlHandler({
             internetBlocked: Boolean(p?.internet_blocked),
             usbBlocked: Boolean(p?.usb_blocked),
             safeFilterEnabled: Boolean(p?.safe_filter_enabled),
+            wallpaperLocked: p ? p.wallpaper_locked !== 0 : true,
             blockedApps: safeParseJsonArray(p?.blocked_apps_json),
             blockedWebsites: safeParseJsonArray(p?.blocked_websites_json),
             policyVersion: version,
@@ -561,6 +610,37 @@ export function createClassroomControlHandler({
         summary: `${enabled ? 'Enabled 18+ Safe Content Filter (Cloudflare Families DNS + SafeSearch)' : 'Disabled 18+ Safe Content Filter (restored DHCP DNS)'} on ${targets.length} computer(s).`,
       });
       return sendJson(res, 200, { ok: true, count: targets.length, enabled });
+    }
+
+    if (method === 'POST' && pathname === '/api/classroom/wallpaper-lock') {
+      const admin = requirePermission(req, res, 'classroom.website_restrict');
+      if (!admin) return true;
+      const body = await readJsonBody(req);
+      const locked = Boolean(body.locked);
+      const targets = resolveTargetComputerIds(body.computerIds);
+      if (targets.length === 0) return sendJson(res, 400, { error: 'No enrolled computers found for this action.' });
+
+      const nowIso = new Date().toISOString();
+      for (const pc of targets) {
+        getOrCreatePolicyRow(pc.id);
+        db.prepare(
+          `UPDATE classroom_policies
+           SET wallpaper_locked = ?, policy_version = policy_version + 1, updated_by = ?, updated_at = ?
+           WHERE computer_id = ?`,
+        ).run(locked ? 1 : 0, admin.fullName, nowIso, pc.id);
+      }
+
+      store.audit({
+        actorUserId: admin.userId,
+        actorName: admin.fullName,
+        actorRole: admin.role,
+        action: 'CLASSROOM_WALLPAPER_LOCK_POLICY',
+        targetComputer: targets.length === 1 ? targets[0].hostname : `${targets.length} computers`,
+        ipAddress: cleanIp,
+        outcome: 'success',
+        summary: `${locked ? 'Locked official school building wallpaper (blocked changes)' : 'Unlocked desktop wallpaper'} on ${targets.length} computer(s).`,
+      });
+      return sendJson(res, 200, { ok: true, count: targets.length, locked });
     }
 
     return false;

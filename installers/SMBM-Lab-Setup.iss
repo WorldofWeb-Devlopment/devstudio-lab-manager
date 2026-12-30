@@ -52,6 +52,7 @@ Source: "output\SMBM-Lab-Client.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "output\SMBM-Lab-Service.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "output\SMBM-Lab-Tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "output\SMBM-Lab-Updater.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "assets\school-wallpaper.jpg"; DestDir: "{app}"; Flags: ignoreversion
 Source: "scripts\setup-service.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\uninstall-service.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\windows-client\set-live-provisioning.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion

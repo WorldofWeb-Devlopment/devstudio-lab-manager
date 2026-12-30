@@ -869,6 +869,7 @@ export function openDatabase(dbPath, defaults) {
       internet_blocked INTEGER NOT NULL DEFAULT 0,
       usb_blocked INTEGER NOT NULL DEFAULT 0,
       safe_filter_enabled INTEGER NOT NULL DEFAULT 0,
+      wallpaper_locked INTEGER NOT NULL DEFAULT 1,
       blocked_apps_json TEXT NOT NULL DEFAULT '[]',
       blocked_websites_json TEXT NOT NULL DEFAULT '[]',
       policy_version INTEGER NOT NULL DEFAULT 1,
@@ -964,6 +965,7 @@ export function openDatabase(dbPath, defaults) {
 
   // Non-destructive migration for v1.1.0 Auto-Updater progress/retry columns and flexible status CHECK
   addColumnIfMissing(db, 'classroom_policies', 'safe_filter_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(db, 'classroom_policies', 'wallpaper_locked', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing(db, 'computer_update_status', 'download_progress', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(db, 'computer_update_status', 'install_progress', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(db, 'computer_update_status', 'rollback_status', 'TEXT');

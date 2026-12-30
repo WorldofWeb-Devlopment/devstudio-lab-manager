@@ -317,6 +317,30 @@ namespace SMBM.LabClient
         private readonly System.Windows.Forms.Timer refreshTimer;
         private bool forceExit;
         private string lastNoticeId = "";
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+        private const int SPI_SETDESKWALLPAPER = 0x0014;
+        private const int SPIF_UPDATEINIFILE = 0x01;
+        private const int SPIF_SENDCHANGE = 0x02;
+
+        private string lastAppliedWallpaperPath = "";
+        private DateTime lastWallpaperApplyUtc = DateTime.MinValue;
+
+        private void ApplyDesktopWallpaperUi(bool locked, string wallpaperPath)
+        {
+            if (!locked || string.IsNullOrEmpty(wallpaperPath) || !File.Exists(wallpaperPath)) return;
+            bool changed = !string.Equals(lastAppliedWallpaperPath, wallpaperPath, StringComparison.OrdinalIgnoreCase);
+            bool stale = (DateTime.UtcNow - lastWallpaperApplyUtc).TotalSeconds >= 60;
+            if (!changed && !stale) return;
+            try
+            {
+                SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, wallpaperPath, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                lastAppliedWallpaperPath = wallpaperPath;
+                lastWallpaperApplyUtc = DateTime.UtcNow;
+            }
+            catch { }
+        }
+
         private string lastOpenFileId = "";
         private string lastCollectId = "";
         private volatile bool trayStopping;
@@ -619,11 +643,15 @@ namespace SMBM.LabClient
                                 string lockedVal;
                                 bool shouldLock = m.TryGetValue("screenLocked", out lockedVal) && string.Equals(lockedVal, "true", StringComparison.OrdinalIgnoreCase);
                                 string lMsg = m.ContainsKey("lockMessage") ? m["lockMessage"] : "Please pay attention to your teacher.";
+                                string wpLockVal;
+                                bool wpLocked = m.TryGetValue("wallpaperLocked", out wpLockVal) && string.Equals(wpLockVal, "true", StringComparison.OrdinalIgnoreCase);
+                                string wpPath = m.ContainsKey("wallpaperPath") ? m["wallpaperPath"] : "";
                                 if (IsHandleCreated && !IsDisposed)
                                 {
                                     BeginInvoke(new Action(delegate
                                     {
                                         ApplyScreenLockUi(shouldLock, lMsg);
+                                        ApplyDesktopWallpaperUi(wpLocked, wpPath);
                                     }));
                                 }
                             }
